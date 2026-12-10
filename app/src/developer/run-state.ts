@@ -65,7 +65,7 @@ import { epoch, iso, nowSeconds } from "../factory/time.ts";
 import { persistTo } from "./backup.ts";
 import { parseChecked, RESULTS, requiredChanges } from "./checks.ts";
 import { asks, room } from "./environments.ts";
-import { GATE_KEYS, ITEM_KEYS, Kit, OUTCOMES, type Outcome, PARK_FOR_SECONDS, WRITER } from "./kit.ts";
+import { GATE_KEYS, ITEM_KEYS, itemRef, Kit, OUTCOMES, type Outcome, PARK_FOR_SECONDS, WRITER } from "./kit.ts";
 import {
   type Comment,
   labelRef,
@@ -219,16 +219,16 @@ class RunState {
     this.checkout();
     const branch = args[1] || this.itemKey(item, "branch");
     if (!branch) {
-      this.say(`item #${item} has no branch yet — give one: start ${item} <branch>`);
+      this.say(`item ${itemRef(item)} has no branch yet — give one: start ${item} <branch>`);
       return 2;
     }
     const own = await ours(this.kit, item);
     if (own.kind === "another") {
-      this.say(`#${item} is not ours: ${own.why} — leave it, and take the next one.`);
+      this.say(`${itemRef(item)} is not ours: ${own.why} — leave it, and take the next one.`);
       return 1;
     }
     if (own.kind === "unread") {
-      this.say(`GitHub could not be read, so whose #${item} is was not measured — start nothing on it now.`);
+      this.say(`GitHub could not be read, so whose ${itemRef(item)} is was not measured — start nothing on it now.`);
       return 1;
     }
     await this.sweep(false);
@@ -242,7 +242,7 @@ class RunState {
     const woke = held?.owner.woke ?? "";
     if (!this.locks.take(`item-${item}`, { item })) {
       const o = held?.owner;
-      this.say(`item #${item} is held by session ${o?.session ?? ""}, at "${o?.phase ?? ""}" — take the next one.`);
+      this.say(`item ${itemRef(item)} is held by session ${o?.session ?? ""}, at "${o?.phase ?? ""}" — take the next one.`);
       return 1;
     }
     // an item whose pull requests all merged or closed only needs its release
@@ -259,7 +259,7 @@ class RunState {
         updated_at: this.now(),
       });
       this.out(
-        `#${item}: every pull request is merged or closed — no slot needed. Release it (docs/babysit.md → Merged), then finish released.`,
+        `${itemRef(item)}: every pull request is merged or closed — no slot needed. Release it (docs/babysit.md → Merged), then finish released.`,
       );
       return 0;
     }
@@ -292,8 +292,8 @@ class RunState {
         !parked
           ? `all ${open.length} open slots of ${n} are in use — nothing can start now.`
           : watched
-            ? `all ${open.length} open slots of ${n} are in use — #${item} stays parked, and the precheck wakes this session again once a slot is free. End the turn.`
-            : `all ${open.length} open slots of ${n} are in use — #${item} stays parked; start it again once a slot is free (its waiter, started again, wakes you).`,
+            ? `all ${open.length} open slots of ${n} are in use — ${itemRef(item)} stays parked, and the precheck wakes this session again once a slot is free. End the turn.`
+            : `all ${open.length} open slots of ${n} are in use — ${itemRef(item)} stays parked; start it again once a slot is free (its waiter, started again, wakes you).`,
       );
       return 1;
     }
@@ -338,7 +338,7 @@ class RunState {
     }
     if (booking && woke !== "booking")
       this.say(
-        `a wake-up is still booked for #${item} (schedule ${booking}): delete it — delete_schedule ${booking} — it is not needed now.`,
+        `a wake-up is still booked for ${itemRef(item)} (schedule ${booking}): delete it — delete_schedule ${booking} — it is not needed now.`,
       );
     // the babysit clock is this run's own: a run that resumes the item starts it again
     const now = this.now();
@@ -766,7 +766,7 @@ class RunState {
       );
       this.writeItem(item, { ui_notified: uiPrs });
     }
-    this.out(`parked #${item} (${state}): the slot and the exclusive lock are free; the item stays yours.`);
+    this.out(`parked ${itemRef(item)} (${state}): the slot and the exclusive lock are free; the item stays yours.`);
     if (watched) {
       this.out("Now end the turn, with nothing left running: the precheck watches it.");
       this.out(
@@ -808,7 +808,7 @@ class RunState {
       .filter(Boolean)
       .flatMap((a) => parsePrRef(a, this.kit.slug) ?? []);
     if (refs.length === 0) {
-      this.say(`#${item} is parked with no pull request on record: start it again and park <pr>`);
+      this.say(`${itemRef(item)} is parked with no pull request on record: start it again and park <pr>`);
       return 1;
     }
     const watch = await this.precheckWatches(this.kit.me);
@@ -817,7 +817,7 @@ class RunState {
       (lock.owner.watched === "precheck" || !waiterAlive(lock.owner, this.locks.boot, this.locks.livePids))
     ) {
       this.watchParked(lock.name);
-      this.out(`#${item}: the precheck watches it, and messages this session when something lands. End the turn.`);
+      this.out(`${itemRef(item)}: the precheck watches it, and messages this session when something lands. End the turn.`);
       return 5;
     }
     const pid = this.deps.env.SD_WAITER_PID || String(process.pid);
@@ -826,7 +826,7 @@ class RunState {
       lock.owner.waiter !== pid &&
       waiterAlive(lock.owner, this.locks.boot, this.locks.livePids)
     ) {
-      this.out(`#${item} already has a waiter (pid ${lock.owner.waiter}): nothing to start. End the turn.`);
+      this.out(`${itemRef(item)} already has a waiter (pid ${lock.owner.waiter}): nothing to start. End the turn.`);
       return 5;
     }
     // a running waiter holds it again: a later restart may ask the session back once more
@@ -843,7 +843,7 @@ class RunState {
         // the session took its item back (a person typed in it, a booking woke it): this waiter is spent
         const now = this.locks.read(lock.name)?.owner;
         if (!now || now.parked_at === "" || now.waiter !== pid) {
-          this.out(`#${item} is not parked by this waiter any more: it stops. Nothing to do.`);
+          this.out(`${itemRef(item)} is not parked by this waiter any more: it stops. Nothing to do.`);
           return 6;
         }
         let merged = 0;
@@ -864,7 +864,7 @@ class RunState {
               : "merged — the pull request is merged: release the issue";
         if (act) {
           this.locks.update(lock.name, { woke: "waiter", phase: `woken: ${act}`, phase_at: this.now() });
-          this.out(`#${item} needs this session — ${act}.`);
+          this.out(`${itemRef(item)} needs this session — ${act}.`);
           this.out(`bash "$HOME/scripts/run-state.sh" start ${item}, then handle it (docs/babysit.md).`);
           return 0;
         }
@@ -1002,7 +1002,7 @@ class RunState {
     const held = new Set(this.locks.ofKind("item-").map((h) => h.name.slice("item-".length)));
     const working = new Set(this.locks.ofKind("slot-").map((h) => h.owner.item));
     const r = await room(this.kit, item, held, working);
-    const name = `issue-${item}`;
+    const name = `issue-${item.toLowerCase()}`;
     if (r.kind === "has") {
       this.out(`room: ${name} is there — reuse it.`);
       return 0;
@@ -1046,7 +1046,7 @@ class RunState {
     if (fresh && kv(this.kit.gate, "env_full") === key) return 1;
     writeKv(this.kit.gate, GATE_KEYS, { env_full_at: this.now(), env_full: key }, undefined, WRITER);
     this.say(
-      `notify: post 🧱 that #${item} waits for an Environment, and what a person can do — ${lines.join("; ")} — top-level to slack_channel ${chat} (docs/notify.md → Every Environment held)`,
+      `notify: post 🧱 that ${itemRef(item)} waits for an Environment, and what a person can do — ${lines.join("; ")} — top-level to slack_channel ${chat} (docs/notify.md → Every Environment held)`,
     );
     return 1;
   }
@@ -1118,7 +1118,7 @@ class RunState {
     else if (result !== "pass") {
       const chat = this.kit.cfg.get("slack_channel");
       this.say(
-        `notify: post 🚨 that ${check} ${result === "fail" ? "failed" : "did not run"} on ${onMain ? "the default branch" : `#${item}`} — ${cause}${chat ? ` — to slack_channel ${chat}` : ""} (docs/notify.md → A required check that did not pass)`,
+        `notify: post 🚨 that ${check} ${result === "fail" ? "failed" : "did not run"} on ${onMain ? "the default branch" : `${itemRef(item)}`} — ${cause}${chat ? ` — to slack_channel ${chat}` : ""} (docs/notify.md → A required check that did not pass)`,
       );
     }
     return 0;
@@ -1201,7 +1201,7 @@ class RunState {
         this.itemKey(item, "babysat_out") !== "yes" &&
         this.kit.cfg.mode() !== "interactive"
       ) {
-        this.say(`#${item} has pull request #${pr}, and a run keeps its pull request until it is merged:`);
+        this.say(`${itemRef(item)} has pull request #${pr}, and a run keeps its pull request until it is merged:`);
         this.say(
           `babysit it — bash "$HOME/scripts/run-state.sh" wait ${pr} — and once a person moves next, park it: run-state.sh park ${pr}.`,
         );
@@ -1268,7 +1268,7 @@ class RunState {
     const to = await requester(this.kit, item);
     if (to)
       this.say(
-        `notify: tell ${to.login}, who handed #${item} off, ${what} in a direct message to Slack user ${to.slack} (docs/notify.md → A direct message)`,
+        `notify: tell ${to.login}, who handed ${itemRef(item)} off, ${what} in a direct message to Slack user ${to.slack} (docs/notify.md → A direct message)`,
       );
   }
 
@@ -1298,7 +1298,7 @@ class RunState {
         if (item && h.owner.messaged_at === "" && (await this.callBack(h))) continue;
         if (item) {
           this.writeItem(item, { state: "abandoned", updated_at: this.now() });
-          abandoned.push(`#${item}`);
+          abandoned.push(`${itemRef(item)}`);
         }
         this.logLine(
           "abandoned",
@@ -1319,7 +1319,7 @@ class RunState {
             abandoned: String(n + 1),
             updated_at: this.now(),
           });
-          abandoned.push(`#${item}`);
+          abandoned.push(`${itemRef(item)}`);
         }
         this.logLine(
           "abandoned",
@@ -1357,7 +1357,7 @@ class RunState {
     const prs = this.prsOf(item).join(",");
     const said = what.replaceAll('"', "'");
     const text = [
-      `#${item} is parked in this session, and something landed on it: ${what}.`,
+      `${itemRef(item)} is parked in this session, and something landed on it: ${what}.`,
       `Take it back — bash "$HOME/scripts/run-state.sh" start ${item} — and handle it (docs/babysit.md).`,
       `Sent by the precheck. Not taken back within ${MESSAGE_GRACE_MIN} minutes, and a fresh run takes the item over.`,
     ].join("\n\n");
@@ -1391,7 +1391,7 @@ class RunState {
     const prs = this.itemKey(item, "pr").split(/\s+/).filter(Boolean);
     const refs = prs.length > 0 ? prs.map((p) => (p.includes("#") ? p : `#${p}`)).join(" ") : "its pull requests";
     const text = [
-      `#${item} is parked in this session, and nothing watches it any more: its waiter is gone, the sandbox restarted most likely.`,
+      `${itemRef(item)} is parked in this session, and nothing watches it any more: its waiter is gone, the sandbox restarted most likely.`,
       `Start its waiter again, as a background task — bash "$HOME/scripts/run-state.sh" wait --park — and end the turn. It looks at ${refs} from your last round on, so what landed meanwhile wakes you at once.`,
       `Sent by run-state.sh sweep. No waiter within ${MESSAGE_GRACE_MIN} minutes, and a fresh run takes the item over.`,
     ].join("\n\n");

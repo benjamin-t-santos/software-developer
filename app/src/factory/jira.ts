@@ -11,6 +11,13 @@
 // not an answer (`self-modification.md` §10), and a precheck that read "no
 // work" out of a 500 would silently stop the agent.
 
+/** One comment on a ticket, as text. */
+export interface JiraComment {
+  readonly author: string;
+  readonly text: string;
+  readonly created: string;
+}
+
 /** What the kit needs of one ticket, and nothing else. */
 export interface JiraIssue {
   /** The ticket key, `ABC-123`: what a branch, a commit and a pull request name. */
@@ -29,13 +36,17 @@ export interface JiraIssue {
 
 export interface Jira {
   /** Open tickets carrying `label` in `project`, oldest first; undefined when Jira could not be read. */
-  unclaimed(project: string, label: string, limit?: number): Promise<readonly JiraIssue[] | undefined>;
+  labelled(project: string, label: string, limit?: number): Promise<readonly JiraIssue[] | undefined>;
   /** One ticket; undefined when it is missing or could not be read. */
   get(key: string): Promise<JiraIssue | undefined>;
   /** Adds and removes labels in one edit: true once Jira took it. */
   labels(key: string, add: readonly string[], remove: readonly string[]): Promise<boolean>;
   /** Comments on the ticket as ADF: true once Jira took it. */
   comment(key: string, text: string): Promise<boolean>;
+  /** Who last put `label` on the ticket, as the changelog records it; "" when nobody did or it could not be read. */
+  labeller(key: string, label: string): Promise<string>;
+  /** The ticket's comments since `since` (ISO, "" for all), oldest last; undefined when it could not be read. */
+  comments(key: string, since?: string): Promise<readonly JiraComment[] | undefined>;
 }
 
 /** The fields every read asks for, so an answer carries what `JiraIssue` needs. */
@@ -158,6 +169,28 @@ export function labelEdit(add: readonly string[], remove: readonly string[]): Js
   return ops.length === 0 ? undefined : { update: { labels: ops } };
 }
 
+/**
+ * Who last put `label` on a ticket, from its changelog: the last entry adding
+ * it wins, because a label taken off and put back is a fresh hand-off. The
+ * changelog is per-field changes; a label change is one entry naming the
+ * labels it added. "" when no entry adds it.
+ */
+export function labellerFrom(changelog: unknown, label: string): string {
+  const histories = arr(obj(changelog).values);
+  let who = "";
+  for (const h of histories) {
+    const o = obj(h);
+    const added = arr(o.items).some(
+      (i) => str(obj(i).field) === "labels" || str(obj(i).fieldId) === "labels",
+    );
+    const names = arr(o.items).flatMap((i) =>
+      [str(obj(i).fromString), str(obj(i).toString)].flatMap((s) => s.split(" ")).filter((s) => s !== ""),
+    );
+    if (added && names.includes(label)) who = str(obj(o.author).displayName);
+  }
+  return who;
+}
+
 /** Jira over REST at `site`, which is a host such as `acme.atlassian.net`. */
 export class HttpJira implements Jira {
   private readonly site: string;
@@ -195,7 +228,7 @@ export class HttpJira implements Jira {
     }
   }
 
-  async unclaimed(project: string, label: string, limit = 50): Promise<readonly JiraIssue[] | undefined> {
+  async labelled(project: string, label: string, limit = 50): Promise<readonly JiraIssue[] | undefined> {
     const jql = issueJql(project, label);
     const body = { jql, maxResults: limit, fields: FIELDS.split(",") };
     // Cloud's current endpoint, then the one Server, Data Center and older
@@ -233,5 +266,25 @@ export class HttpJira implements Jira {
       body: JSON.stringify({ body: textToAdf(text) }),
     });
     return res?.ok === true;
+  }
+
+  async labeller(key: string, label: string): Promise<string> {
+    const answer = await this.json(`/rest/api/3/issue/${encodeURIComponent(key)}/changelog?maxResults=100`);
+    return answer === undefined ? "" : labellerFrom(answer, label);
+  }
+
+  async comments(key: string, since = ""): Promise<readonly JiraComment[] | undefined> {
+    const answer = await this.json(
+      `/rest/api/3/issue/${encodeURIComponent(key)}/comment?maxResults=100&orderBy=created`,
+    );
+    if (answer === undefined || obj(answer).comments === undefined) return undefined;
+    return arr(obj(answer).comments)
+      .map((c) => obj(c))
+      .map((c) => ({
+        author: str(obj(c.author).displayName),
+        text: adfToText(c.body),
+        created: str(c.created),
+      }))
+      .filter((c) => since === "" || c.created >= since);
   }
 }

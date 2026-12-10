@@ -1,4 +1,4 @@
-// The issues' Environments, issue-<n>, against the agent's limit
+// The issues' Environments, issue-<key>, against the agent's limit
 // (docs/environments.md → At the limit). An issue that needs one and finds
 // every one held takes one back where it costs the least — one no open pull
 // request links, a draft's no run works on, an approved pull request's that
@@ -14,7 +14,7 @@ const obj = (v: unknown): Json => (v !== null && typeof v === "object" ? (v as J
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 
-const MARKER = /<!-- environment: (issue-[0-9]+) -->/g;
+const MARKER = /<!-- environment: (issue-[a-z0-9][a-z0-9-]*) -->/g;
 
 /** An open pull request of yours, as much of it as says what its Environment is for. */
 export interface OpenPull {
@@ -38,7 +38,7 @@ export function holdersOf(envs: readonly EnvironmentInfo[], prs: readonly OpenPu
   const byEnv = new Map<string, OpenPull>();
   for (const p of prs) for (const m of p.body.matchAll(MARKER)) if (m[1]) byEnv.set(m[1], p);
   return envs
-    .filter((e) => /^issue-[0-9]+$/.test(e.name))
+    .filter((e) => /^issue-[a-z0-9][a-z0-9-]*$/.test(e.name))
     .map((e) => {
       const p = byEnv.get(e.name);
       // without label_ui_review, every pull request is reviewed in its Environment

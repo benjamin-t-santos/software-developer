@@ -64,15 +64,14 @@ test("a busy week, counted", () =>
     s.github.prViews = [{ reviewDecision: "REVIEW_REQUIRED" }, { reviewDecision: "APPROVED" }];
     s.github.graphqlData = graphqlOf(
       [
-        { number: 4, title: "x", url: "u", reviewDecision: "REVIEW_REQUIRED", latestReviews: [], body: "Fixes #3" },
-        { number: 9, title: "y", url: "u", reviewDecision: "APPROVED", latestReviews: [], body: "Fixes #8" },
-      ],
-      [],
-      [
-        { number: 3, title: "Three", url: "u" },
-        { number: 5, title: "Five", url: "u" },
+        { number: 4, title: "x", url: "u", reviewDecision: "REVIEW_REQUIRED", latestReviews: [], body: "Fixes ABC-3" },
+        { number: 9, title: "y", url: "u", reviewDecision: "APPROVED", latestReviews: [], body: "Fixes ABC-8" },
       ],
     );
+    s.jira.tickets = [
+      { key: "ABC-3", title: "Three", labels: ["agent/in-progress"] },
+      { key: "ABC-5", title: "Five", labels: ["agent/in-progress"] },
+    ];
     const r = await s.run(audit, []);
     assert.match(r.out, /PASS \(live\)/, "runs the verifier first");
     assert.match(

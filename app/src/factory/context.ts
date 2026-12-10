@@ -4,6 +4,7 @@
 // is a function of its context and the files under its $HOME.
 import { readFileSync } from "node:fs";
 import { GhCli, type GitHub } from "./github.ts";
+import { HttpJira, type Jira } from "./jira.ts";
 import { HttpRuntime, type Runtime } from "./runtime.ts";
 import { type Clock, systemClock } from "./time.ts";
 
@@ -21,6 +22,8 @@ export interface Deps {
   readonly clock: Clock;
   readonly runtime: Runtime;
   readonly github: GitHub;
+  /** The tracker at one site, as `jira_site` names it: a client per call, so a test fakes the transport. */
+  readonly jira: (site: string) => Jira;
   readonly io: Io;
   /** stdin, read whole: a hook's input. */
   readonly stdin: () => string;
@@ -49,6 +52,7 @@ export function realDeps(): Deps {
     clock: systemClock,
     runtime: new HttpRuntime(env.PLATFORM_RUNTIME_URL ?? "", 5000, env.PLATFORM_MCP_URL ?? ""),
     github: new GhCli(env),
+    jira: (site: string) => new HttpJira(site),
     io: {
       out: (s) => process.stdout.write(`${s}\n`),
       err: (s) => process.stderr.write(`${s}\n`),

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { Config, splitRepo } from "../factory/config.ts";
 import type { Deps } from "../factory/context.ts";
 import { Git } from "../factory/git.ts";
+import type { Jira } from "../factory/jira.ts";
 import { Locks } from "../factory/locks.ts";
 
 /** How long an attended session's locks wait for it before they read stale. */
@@ -130,6 +131,23 @@ export class Kit {
   get babysitMaxHours(): number {
     return this.cfg.int("babysit_max_hours", 4);
   }
+  /** The Jira site the tickets come from, as a host: `acme.atlassian.net`. Missing: no tracker. */
+  get jiraSite(): string {
+    return this.cfg
+      .get("jira_site")
+      .replace(/^https?:\/\//, "")
+      .replace(/\/+$/, "")
+      .toLowerCase();
+  }
+  /** The Jira project the tickets come from; missing: every project the token reaches. */
+  get jiraProject(): string {
+    return this.cfg.get("jira_project");
+  }
+  /** The tracker, or undefined when `jira_site` is missing: then there are no tickets to read. */
+  get jira(): Jira | undefined {
+    const site = this.jiraSite;
+    return site === "" ? undefined : this.deps.jira(site);
+  }
   get labelHandoff(): string {
     return this.cfg.or("label_handoff", "agent/implement");
   }
@@ -203,6 +221,14 @@ export class Kit {
     }
     return false;
   }
+}
+
+/**
+ * An item as a person reads it: a ticket key (`ABC-123`) as it is, and the
+ * `#<n>` an older instance's item files and pull requests still use.
+ */
+export function itemRef(item: string): string {
+  return /^[0-9]+$/.test(item) ? `#${item}` : item;
 }
 
 function bootId(): string {

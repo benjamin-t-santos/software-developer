@@ -258,7 +258,7 @@ async function mainHealth(deps: Deps, kit: Kit, o: (s: string) => void): Promise
 }
 
 /**
- * The issues' Environments, issue-<n>, each kept until its pull request is done
+ * The issues' Environments, issue-<key>, each kept until its pull request is done
  * (docs/environments.md): one whose issue has no open pull request of yours
  * left is a deletion a run missed.
  */
@@ -269,7 +269,7 @@ async function leftEnvironments(deps: Deps, kit: Kit, o: (s: string) => void): P
     o("warn environments.left — not measured: the platform did not list Environments");
     return;
   }
-  const mine = envs.filter((e) => /^issue-[0-9]+$/.test(e.name));
+  const mine = envs.filter((e) => /^issue-[a-z0-9][a-z0-9-]*$/.test(e.name));
   if (mine.length === 0) {
     o("ok   environments.left — no issue Environment");
     return;
@@ -283,7 +283,7 @@ async function leftEnvironments(deps: Deps, kit: Kit, o: (s: string) => void): P
     return;
   }
   const kept = new Set(
-    open.items.flatMap((p) => [...(p.body ?? "").matchAll(/<!-- environment: (issue-[0-9]+) -->/g)].map((m) => m[1])),
+    open.items.flatMap((p) => [...(p.body ?? "").matchAll(/<!-- environment: (issue-[a-z0-9][a-z0-9-]*) -->/g)].map((m) => m[1])),
   );
   const left = mine.filter((e) => !kept.has(e.name)).map((e) => e.name);
   o(

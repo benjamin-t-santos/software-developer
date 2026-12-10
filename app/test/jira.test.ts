@@ -105,7 +105,7 @@ test("a comment is one paragraph per block, and never empty", () => {
 
 test("the search asks the current endpoint first, and maps what Jira answers", async () => {
   const { asked, fetchImpl } = fake([answer({ issues: [ISSUE] })]);
-  const issues = await new HttpJira(SITE, fetchImpl).unclaimed("ABC", "agent/implement");
+  const issues = await new HttpJira(SITE, fetchImpl).labelled("ABC", "agent/implement");
   assert.equal(asked.length, 1);
   assert.equal(asked[0]?.url, `https://${SITE}/rest/api/3/search/jql`);
   assert.equal(asked[0]?.init.method, "POST");
@@ -126,7 +126,7 @@ test("the search asks the current endpoint first, and maps what Jira answers", a
 
 test("a Server or older Cloud is found through the retired endpoint", async () => {
   const { asked, fetchImpl } = fake([answer({}, 404), answer({ issues: [ISSUE] })]);
-  const issues = await new HttpJira(SITE, fetchImpl).unclaimed("ABC", "agent/implement");
+  const issues = await new HttpJira(SITE, fetchImpl).labelled("ABC", "agent/implement");
   assert.equal(asked.length, 2);
   assert.ok(asked[1]?.url.startsWith(`https://${SITE}/rest/api/3/search?jql=`));
   assert.equal(issues?.length, 1);
@@ -134,15 +134,15 @@ test("a Server or older Cloud is found through the retired endpoint", async () =
 
 test("a failed read is not an answer: undefined, never an empty list", async () => {
   const broken = fake([answer({ errorMessages: ["nope"] }, 500), answer({}, 410)]);
-  assert.equal(await new HttpJira(SITE, broken.fetchImpl).unclaimed("ABC", "agent/implement"), undefined);
+  assert.equal(await new HttpJira(SITE, broken.fetchImpl).labelled("ABC", "agent/implement"), undefined);
   const offline = fake([
     () => {
       throw new Error("no route to host");
     },
   ]);
-  assert.equal(await new HttpJira(SITE, offline.fetchImpl).unclaimed("ABC", "agent/implement"), undefined);
+  assert.equal(await new HttpJira(SITE, offline.fetchImpl).labelled("ABC", "agent/implement"), undefined);
   const shapeless = fake([answer({ startAt: 0 })]);
-  assert.equal(await new HttpJira(SITE, shapeless.fetchImpl).unclaimed("ABC", "agent/implement"), undefined);
+  assert.equal(await new HttpJira(SITE, shapeless.fetchImpl).labelled("ABC", "agent/implement"), undefined);
 });
 
 test("one ticket is read by key, whatever case it is asked in", async () => {

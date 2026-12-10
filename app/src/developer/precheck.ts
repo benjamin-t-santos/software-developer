@@ -22,29 +22,26 @@ import { join } from "node:path";
 import type { Command, Deps } from "../factory/context.ts";
 import type { GitHub } from "../factory/github.ts";
 import { issueRefs, login } from "../factory/github.ts";
+import type { JiraIssue } from "../factory/jira.ts";
 import { kv, parseKv, readText } from "../factory/kv.ts";
 import { epoch, nowSeconds } from "../factory/time.ts";
-import { Kit } from "./kit.ts";
+import { itemRef, Kit } from "./kit.ts";
 import { commentsSince, failedSince, type PullState, restPull, reviewsSince, toComment } from "./pulls.ts";
 import { RunState } from "./run-state.ts";
 
-/** Everything the list needs in one GraphQL request, and only the fields read below. */
-export const QUERY = `query($q: String!, $owner: String!, $name: String!, $handoff: String!, $claimed: String!) {
+/** Every open pull request of ours the list needs, in one GraphQL request. */
+export const QUERY = `query($q: String!) {
   prs: search(query: $q, type: ISSUE, first: 50) { nodes { ... on PullRequest {
     number title url body reviewDecision state mergeable repository { nameWithOwner }
     latestReviews(first: 100) { nodes { author { login } state submittedAt } }
     comments(last: 20) { nodes { author { __typename login } authorAssociation body updatedAt } }
     commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
       ... on StatusContext { context state createdAt }
-      ... on CheckRun { name status conclusion startedAt completedAt } } } } } } } } } }
-  repository(owner: $owner, name: $name) {
-    handoff: issues(labels: [$handoff], states: OPEN, first: 50, orderBy: {field: CREATED_AT, direction: DESC}) {
-      nodes { number title url labels(first: 20) { nodes { name } } } }
-    claimed: issues(labels: [$claimed], states: OPEN, first: 50, orderBy: {field: CREATED_AT, direction: DESC}) {
-      nodes { number title url labels(first: 20) { nodes { name } } } } } }`;
+      ... on CheckRun { name status conclusion startedAt completedAt } } } } } } } } } }`;
 
 export interface Issue {
-  readonly number: number;
+  /** The Jira key, `ABC-123`: what an item, a branch and a pull request name. */
+  readonly key: string;
   readonly title: string;
   readonly url: string;
   readonly labels: readonly string[];
@@ -56,6 +53,8 @@ export interface Snapshot {
   readonly claimed: readonly Issue[];
   /** Read over REST because GraphQL refused: what it said. */
   readonly restBecause?: string;
+  /** Jira refused: what it said. The lists are empty because nothing was read, never because nothing is there. */
+  readonly jiraBecause?: string;
 }
 
 type Json = Record<string, unknown>;
@@ -63,15 +62,6 @@ const obj = (v: unknown): Json => (v !== null && typeof v === "object" ? (v as J
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 
-function issueOf(v: unknown, labels: (v: Json) => unknown[]): Issue {
-  const o = obj(v);
-  return {
-    number: Number(o.number),
-    title: str(o.title),
-    url: str(o.url) || str(o.html_url),
-    labels: labels(o).map((l) => str(obj(l).name)),
-  };
-}
 
 /** `repos_also` as search qualifiers: `owner/*` searches the owner. */
 export function alsoScopes(patterns: readonly string[]): string {
@@ -83,29 +73,26 @@ export function alsoScopes(patterns: readonly string[]): string {
 
 export class Unreadable extends Error {}
 
+/** What the pull-request half of the list needs, and whether it came the long way round. */
+export interface Pulls {
+  readonly prs: readonly PullState[];
+  readonly restBecause?: string;
+}
+
 /**
- * Your open pull requests with their reviews and checks, the hand-off
- * issues, the claimed ones. GraphQL refused — its budget, shared with every
- * agent on an app's installation, spent — the same reads go over REST, a
- * budget of their own. That is also the retry: a blip that fails open costs a
- * whole turn that begins by wondering why.
+ * Your open pull requests with their reviews and checks. GraphQL refused — its
+ * budget, shared with every agent on an app's installation, spent — the same
+ * reads go over REST, a budget of their own. That is also the retry: a blip
+ * that fails open costs a whole turn that begins by wondering why.
  */
-export async function readGitHub(kit: Kit, authorIn: string): Promise<Snapshot> {
+export async function readGitHub(kit: Kit, authorIn: string): Promise<Pulls> {
   const gh = kit.deps.github;
   const mine = kit.labelMine;
   const also = alsoScopes(kit.cfg.list("repos_also"));
   const prQ = `is:pr is:open author:${authorIn}${mine ? ` label:"${mine}"` : ""}`;
-  const [owner, name] = kit.slug.split("/");
-  const g = await gh.graphql<Json>(kit.host, QUERY, {
-    q: `repo:${kit.slug} ${also}${prQ}`,
-    owner: owner ?? "",
-    name: name ?? "",
-    handoff: kit.labelHandoff,
-    claimed: kit.labelClaimed,
-  });
+  const g = await gh.graphql<Json>(kit.host, QUERY, { q: `repo:${kit.slug} ${also}${prQ}` });
   if (g.data) {
-    const data = g.data;
-    const prs = arr(obj(data.prs).nodes).map((n): PullState => {
+    const prs = arr(obj(g.data.prs).nodes).map((n): PullState => {
       const o = obj(n);
       const contexts = arr(obj(obj(obj(obj(arr(obj(o.commits).nodes)[0]).commit).statusCheckRollup).contexts).nodes);
       return {
@@ -137,38 +124,54 @@ export async function readGitHub(kit: Kit, authorIn: string): Promise<Snapshot> 
         }),
       };
     });
-    const repo = obj(data.repository);
-    const nodes = (v: Json) => arr(obj(v.labels).nodes);
-    return {
-      prs,
-      handoff: arr(obj(repo.handoff).nodes).map((i) => issueOf(i, nodes)),
-      claimed: arr(obj(repo.claimed).nodes).map((i) => issueOf(i, nodes)),
-    };
+    return { prs };
   }
   const because = g.error ?? "";
   let author = authorIn;
   if (author === "@me") author = str(obj(await gh.get(kit.host, "user")).login) || "@me";
-  const rest = await readRest(gh, kit, author, mine, also, prQ);
-  if (!rest) throw new Unreadable(`gh could not read ${kit.repo}, over GraphQL (${because}) nor REST.`);
-  return { ...rest, restBecause: because };
+  const prs = await readRest(gh, kit, author, mine, also, prQ);
+  if (!prs) throw new Unreadable(`gh could not read ${kit.repo}, over GraphQL (${because}) nor REST.`);
+  return { prs, restBecause: because };
 }
 
-async function readRest(gh: GitHub, kit: Kit, author: string, mine: string, also: string, prQ: string) {
+/** One ticket as the list needs it. */
+const ticketOf = (i: JiraIssue): Issue => ({ key: i.key, title: i.summary, url: i.url, labels: i.labels });
+
+/**
+ * The tickets: the open ones carrying the hand-off label, oldest first, and
+ * the ones this agent claimed. A Jira that cannot be read is said, never
+ * counted: the lists come back empty with `because` set, so the run is told
+ * there are no tickets *to be seen* rather than none at all.
+ */
+export async function readJira(kit: Kit): Promise<{
+  handoff: readonly Issue[];
+  claimed: readonly Issue[];
+  because?: string;
+}> {
+  const jira = kit.jira;
+  if (jira === undefined)
+    return { handoff: [], claimed: [], because: "`jira_site` is missing from work/CONFIG.md, so there is no tracker to read" };
+  const project = kit.jiraProject;
+  const [handoff, claimed] = await Promise.all([
+    jira.labelled(project, kit.labelHandoff),
+    jira.labelled(project, kit.labelClaimed),
+  ]);
+  if (handoff === undefined || claimed === undefined)
+    return { handoff: [], claimed: [], because: `Jira at ${kit.jiraSite} could not be read` };
+  return { handoff: handoff.map(ticketOf), claimed: claimed.map(ticketOf) };
+}
+
+/** Every open pull request of ours, read over REST: GraphQL's budget is shared and can be spent. */
+async function readRest(
+  gh: GitHub,
+  kit: Kit,
+  author: string,
+  mine: string,
+  also: string,
+  prQ: string,
+): Promise<PullState[] | undefined> {
   const pulls = await gh.getAll(kit.host, `repos/${kit.slug}/pulls?state=open&per_page=100`);
-  const issues = async (label: string) => {
-    const v = await gh.get(
-      kit.host,
-      `repos/${kit.slug}/issues?state=open&per_page=50&labels=${encodeURIComponent(label)}`,
-    );
-    if (v === undefined) return undefined;
-    return arr(v)
-      .map(obj)
-      .filter((i) => !i.pull_request)
-      .map((i) => issueOf({ ...i, url: i.html_url }, (o) => arr(o.labels)));
-  };
-  const handoff = await issues(kit.labelHandoff);
-  const claimed = await issues(kit.labelClaimed);
-  if (pulls === undefined || handoff === undefined || claimed === undefined) return undefined;
+  if (pulls === undefined) return undefined;
   const ownPulls = pulls
     .map(obj)
     .filter((p) => login(str(obj(p.user).login)) === login(author))
@@ -187,23 +190,23 @@ async function readRest(gh: GitHub, kit: Kit, author: string, mine: string, also
   };
   for (const pull of ownPulls) {
     const p = await full(kit.slug, pull);
-    if (!p) throw new Unreadable(`gh could not read the pull requests on ${kit.repo} over REST either`);
+    if (!p) return undefined;
     prs.push(p);
   }
   // the other repositories' over REST's own search, then one by one
   if (also) {
     const found = await gh.get(kit.host, `search/issues?q=${encodeURIComponent(`${also}${prQ}`)}&per_page=50`);
-    if (found === undefined) throw new Unreadable("gh could not read the pull requests in repos_also over REST either");
+    if (found === undefined) return undefined;
     for (const it of arr(obj(found).items).map(obj)) {
       const slug = str(it.repository_url).replace(/.*\/repos\//, "");
       if (!slug || slug === kit.slug) continue;
       const pull = await gh.get(kit.host, `repos/${slug}/pulls/${String(it.number)}`);
       const p = pull === undefined ? undefined : await full(slug, obj(pull));
-      if (!p) throw new Unreadable("gh could not read the pull requests in repos_also over REST either");
+      if (!p) return undefined;
       prs.push(p);
     }
   }
-  return { prs, handoff, claimed };
+  return prs;
 }
 
 interface ItemCache {
@@ -280,7 +283,7 @@ export function worklist(
   for (const p of snap.prs) {
     const repo = p.repo || root;
     const other = repo.toLowerCase() !== root.toLowerCase();
-    const item = issueRefs(p.body, root, repo)[0] ?? (other ? undefined : `pr${String(p.number)}`);
+    const item = issueRefs(p.body, root)[0] ?? (other ? undefined : `pr${String(p.number)}`);
     if (item === undefined) continue;
     const wake = watched.has(item);
     if (held.has(item) && !wake) continue;
@@ -304,7 +307,7 @@ export function worklist(
       ...(failed.length > 0 ? [`checks failed: ${failed.join(", ")}`] : []),
       ...(conflict ? [`${approved ? "approved, now " : ""}conflicting: rebase`] : []),
     ].join("; ");
-    const line = `- ${item.startsWith("pr") ? item : `#${item}`} — PR ${ref} ${p.title ?? ""} — ${what} — docs/babysit.md\n  ${p.url ?? ""}`;
+    const line = `- ${item.startsWith("pr") ? item : itemRef(item)} — PR ${ref} ${p.title ?? ""} — ${what} — docs/babysit.md\n  ${p.url ?? ""}`;
     if (!wake) {
       prWork.push(line);
       continue;
@@ -320,7 +323,7 @@ export function worklist(
     ? [...items.entries()]
         .filter(([k, v]) => (v.state === "waiting-lock" || v.state === "waiting-cluster") && !held.has(k))
         .sort((a, b) => (a[1].seen < b[1].seen ? -1 : a[1].seen > b[1].seen ? 1 : 0))
-        .map(([k, v]) => `- #${k} on ${v.branch} — run its exclusive step`)
+        .map(([k, v]) => `- ${itemRef(k)} on ${v.branch} — run its exclusive step`)
     : [];
   // Items that found every Environment held and none to take back: due again
   // once one frees — a merge, a closed pull request, a deletion.
@@ -328,29 +331,29 @@ export function worklist(
     ? [...items.entries()]
         .filter(([k, v]) => v.state === "waiting-env" && !held.has(k))
         .sort((a, b) => (a[1].seen < b[1].seen ? -1 : a[1].seen > b[1].seen ? 1 : 0))
-        .map(([k, v]) => `- #${k} on ${v.branch} — an Environment is free: run room, then its check`)
+        .map(([k, v]) => `- ${itemRef(k)} on ${v.branch} — an Environment is free: run room, then its check`)
     : [];
   const blockers = [kit.labelClaimed, kit.labelNeedsInfo, kit.labelFailed];
   const issueWork = snap.handoff
     .filter((i) => !i.labels.some((l) => blockers.includes(l)))
-    .filter((i) => !held.has(String(i.number)))
+    .filter((i) => !held.has(i.key))
     .toReversed()
-    .map((i) => `- #${i.number} ${i.title}\n  ${i.url}`);
+    .map((i) => `- ${itemRef(i.key)} ${i.title}\n  ${i.url}`);
   // Work a run started and never finished: claimed, no pull request to show
   // for it, and no live run on it. How often a run has died on it is said,
   // because the second time it is released rather than tried again. With
   // `label_mine` set, a claim is ours only when it carries that too.
-  const named = new Set(snap.prs.flatMap((p) => issueRefs(p.body, root, p.repo || root)));
+  const named = new Set(snap.prs.flatMap((p) => issueRefs(p.body, root)));
   const mine = kit.labelMine;
   // A parked item whose pull requests all merged or closed, with no session
   // left to see it (its waiter and wake-up gone): release it, at no build cost.
   const openNamed = new Set(
     snap.prs.flatMap((p) =>
-      issueRefs(p.body, root, p.repo || root).concat(p.repo && p.repo !== root ? [] : [`pr${String(p.number)}`]),
+      issueRefs(p.body, root).concat(p.repo && p.repo !== root ? [] : [`pr${String(p.number)}`]),
     ),
   );
   const releaseLine = (k: string) =>
-    `- ${k.startsWith("pr") ? k : `#${k}`} — its pull request is merged or closed: release the issue — docs/babysit.md`;
+    `- ${k.startsWith("pr") ? k : itemRef(k)} — its pull request is merged or closed: release the issue — docs/babysit.md`;
   const releaseWork = [...items.entries()]
     .filter(([k, v]) => (v.state === "in-review" || v.state === "awaiting-merge") && !held.has(k) && !openNamed.has(k))
     .map(([k]) => releaseLine(k));
@@ -365,17 +368,17 @@ export function worklist(
       wakeWork.push({ item: k, what: "merged or closed: release the issue", line: releaseLine(k), done: true });
   const resumeWork = snap.claimed
     .filter((i) => mine === "" || i.labels.includes(mine))
-    .filter((i) => !named.has(String(i.number)))
-    .filter((i) => !held.has(String(i.number)))
+    .filter((i) => !named.has(i.key))
+    .filter((i) => !held.has(i.key))
     .filter(
       (i) =>
         !["waiting-lock", "waiting-cluster", "waiting-env", "blocked", "needs-info"].includes(
-          items.get(String(i.number))?.state ?? "",
+          items.get(i.key)?.state ?? "",
         ),
     )
     .map((i) => {
-      const a = items.get(String(i.number))?.abandoned ?? 0;
-      return `- #${i.number} ${i.title}${a > 0 ? ` — a run died on it ${a} time(s)` : ""}\n  ${i.url}`;
+      const a = items.get(i.key)?.abandoned ?? 0;
+      return `- ${itemRef(i.key)} ${i.title}${a > 0 ? ` — a run died on it ${a} time(s)` : ""}\n  ${i.url}`;
     });
   return { prWork, lockWork, envWork, issueWork, resumeWork, releaseWork, wakeWork };
 }
@@ -424,17 +427,23 @@ export const precheck: Command = async (deps, _args) => {
   let author = kit.author;
   if (!author) author = str(obj(await deps.github.get(kit.host, "user")).login);
   author ||= "@me";
-  let snap: Snapshot;
+  let pulls: Pulls;
   try {
-    snap = await readGitHub(kit, author);
+    pulls = await readGitHub(kit, author);
   } catch (e) {
     deps.io.err(e instanceof Error ? e.message : String(e));
     return 2;
   }
-  if (snap.restBecause !== undefined)
+  if (pulls.restBecause !== undefined)
     notes.push(
-      `GitHub's GraphQL budget would not answer (${snap.restBecause.replaceAll("\n", " ").slice(0, 160)}), so this list was read over REST. Prefer \`gh api\` (REST) to \`gh pr\` / \`gh issue\` this run.`,
+      `GitHub's GraphQL budget would not answer (${pulls.restBecause.replaceAll("\n", " ").slice(0, 160)}), so this list was read over REST. Prefer \`gh api\` (REST) to \`gh pr\` this run.`,
     );
+  // The tickets, from the tracker. Unreadable is said, never counted: a list
+  // with no tickets in it and a list nobody could read are not the same thing.
+  const tickets = await readJira(kit);
+  if (tickets.because !== undefined)
+    notes.push(`${tickets.because}: no ticket is listed below, and that is not the same as none waiting.`);
+  const snap: Snapshot = { prs: pulls.prs, handoff: tickets.handoff, claimed: tickets.claimed };
   const cached = readItems(kit.items);
   // the platform asked only while an item waits for an Environment: one call, and none on most ticks
   let envFree = false;
@@ -454,7 +463,7 @@ export const precheck: Command = async (deps, _args) => {
     for (const x of w.wakeWork) {
       if (x.done && !(await rs.prsClosed(x.item))) continue;
       if (await rs.wakeParked(x.item, x.what)) continue;
-      handedOn.push(`#${x.item.replace(/^pr/, "")}`);
+      handedOn.push(itemRef(x.item.replace(/^pr/, "")));
       (x.done ? w.releaseWork : w.prWork).push(x.line);
     }
     if (handedOn.length > 0)
