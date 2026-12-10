@@ -21,12 +21,12 @@ direct message has a key of its own (below).
 
 ## A direct message
 
-Off unless `slack_people` pairs GitHub logins with Slack user ids; it does not
-need `slack_channel`. When the ✅, ❓ or 🛑 of an issue is due, `park` or
-`finish` also prints `notify: tell <login> … in a direct message to Slack user
-<id>` for the account that last put the hand-off label on it — never for
-`author`, whose hand-off came from Slack and whose thread already reaches who
-asked. Send the same line, its link included, with
+Off unless `slack_people` pairs ticket-changelog names with Slack user ids; it
+does not need `slack_channel`. When the ✅, ❓ or 🛑 of a ticket is due, `park`
+or `finish` also prints `notify: tell <login> … in a direct message to Slack
+user <id>` for the account that last put the hand-off label on it — a hand-off
+is a label on a ticket, never a Slack message — and never for `author`. Send
+the same line, its link included, with
 `send_channel_message(channel: "slack", chatId: <id>, text: …, unfurlLinks: false)`,
 and record nothing on GitHub.
 
@@ -58,9 +58,8 @@ what it needs, so the post is their worklist.
 
 ## One thread per issue
 
-An issue's posts share one thread in `slack_channel`: the one it came from — a
-hand-off, a filing or a grill ([slack.md](slack.md)) — or else the one its
-first post starts. The thread is recorded on GitHub, in the body or a comment
+An item's posts share one thread in `slack_channel`: the one its first post
+starts. The thread is recorded on GitHub, in the body or a comment
 `author` writes on the issue or its pull request, as a line of its own:
 
 ```

@@ -9,6 +9,49 @@ Applying the kit never touches an agent already created from it, so an instance
 crosses a version only when its operator walks it through these steps, in the
 direct session.
 
+## 7.0.0 — 2026-12-10
+
+**The tickets come from Jira; the code still goes to GitHub.** A ticket
+carrying the hand-off label in `jira_project` is the work order, its labels are
+the claim, and its comments carry the run's reports; the pull request closes it
+with `Fixes <KEY>`. An item is a ticket key now — `ABC-123` — so a branch, an
+item file, an Environment (`issue-abc-123`) and a pull request all name the
+same thing, and `Fixes #<n>` no longer pairs anything. GitHub is unchanged as
+the code side: clone, branch, push, pull request, review.
+
+The tracker is read and written over Jira's REST API by the app itself —
+tickets, labels, comments, who put the hand-off label on — so no run builds a
+REST call. The precheck says when Jira could not be read rather than counting
+it as no work, and `verify --live` runs the precheck's detection.
+
+The Slack flows that filed and grilled GitHub issues are gone, with their keys
+(`skill_grill`, `skill_file_issue`, `slack_handoff`): the tracker client has
+no create yet, so a run can no longer create a ticket — `gh issue create` had
+no Jira equivalent; adding one restores it, and nothing needs it now. Slack's notifications, auto-merge and UI-review
+posts are unchanged.
+
+**Upgrade (operator only):**
+
+1. Create a header connection to the Jira site — host `<site>`, header
+   `Authorization`, the token's value format — and grant it to the agent:
+   `dam connection connect custom-header --host <site> --header-name
+   Authorization --value-format "<as the token is sent>"`, then
+   `dam connection grant <agent> --connection <name>`.
+2. Add `- jira_site: <host>`, `- jira_project: <KEY>` and, if the tickets live
+   in one, `- jira_component: <component>` to `work/CONFIG.md`.
+3. Put the hand-off label on the tickets: `label_handoff` defaults to
+   `agent/implement`; the claim, `agent/in-progress`, and the rest are read and
+   written on the ticket now, so the GitHub labels of the same name are no
+   longer read.
+4. Remove `skill_grill`, `skill_file_issue` and `slack_handoff` from
+   `work/CONFIG.md` if set — the verifier fails on a retired key.
+5. Every item in progress at the upgrade is orphaned: its file is named for a
+   GitHub issue number, and its pull request says `Fixes #<n>`. Let its pull
+   request land, then delete `work/items/<n>.md`, or re-open the work on a
+   ticket.
+6. `bash "$HOME/scripts/verify-onboarding.sh" --live` — `live.precheck`, which reads
+   the tracker, must pass before the first tick.
+
 ## 6.19.0 — 2026-11-27
 
 **Every pull request says who asked for it, where, and whose agent built it.**

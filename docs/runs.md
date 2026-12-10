@@ -13,7 +13,7 @@ apart is three kinds of lock, taken atomically in `work/locks`:
 
 | Lock | Taken by | Held for |
 | --- | --- | --- |
-| item `<n>` | `start <n>` | until its pull request merges, parked between turns — no two runs on one issue |
+| item `<KEY>` | `start <KEY>` | until its pull request merges, parked between turns — no two runs on one ticket |
 | slot `<k>` | `start <n>`, unless all its pull requests are merged or closed | the turn's work — one worktree, one run; `park` or `finish` gives it back |
 | exclusive | `lock` | the steps on what `exclusive` names; `unlock`, `park` or `finish` gives it back |
 
@@ -65,7 +65,7 @@ slot's control rod in, and a click on a rod asks the agent to open or close it
 
 ## Other repositories
 
-The work always comes from an issue of `repo`, but may need changes in the
+The work always comes from a ticket of `jira_project`, but may need changes in the
 repositories `repos_also` names too — a library, a starter kit. For each one,
 `run-state.sh also <owner/name>` clones it once to `work/<name>` and puts
 `work/also/<name>/<k>` — a worktree of it for your slot — on the slot's
@@ -73,16 +73,16 @@ branch, refusing a repository `repos_also` does not allow. Work there as in the
 slot, with **its** checks — its `AGENTS.md`, `CLAUDE.md` and task runner say
 which; `verify` is `repo`'s — and open a pull request in it carrying
 `label_mine`, which you create there when it is missing (`gh label create`).
-Exactly one of the issue's pull requests closes it — the one in `repo` when
-there is one: `Fixes #<n>` there, `Fixes <repo>#<n>` elsewhere, and `Part of
+Exactly one of the ticket's pull requests closes it — the one in `repo` when
+there is one: `Fixes <KEY>` there, `Fixes <repo>#<n>` for an issue of another repository, and `Part of
 <repo>#<n>` on every other. That line is how the precheck pairs each of them
-with the issue. `finish pr-opened <pr>...` takes them all, as `#<n>` and
+with the ticket. `finish pr-opened <pr>...` takes them all, as `#<n>` and
 `<owner/name>#<n>`, and refuses while a worktree is unpushed; `wait <pr>...`
-babysits them together. A claim's labels stay on the issue of `repo`.
+babysits them together. A claim's labels stay on the ticket.
 
 **`start` takes only what is ours.** Before any lock or slot, it reads the
 item on GitHub and exits `1` when another agent has it: a claim without
-`label_mine` (when set), or an open pull request naming the issue that is not
+`label_mine` (when set), or an open pull request naming the ticket that is not
 ours — another author's, or without `label_mine`. A `pr<n>` item must be ours
 the same way. GitHub unreadable, it refuses too. Leave such an
 item untouched — no comment — and take the next.
@@ -91,8 +91,8 @@ item untouched — no comment — and take the next.
 
 - the slot holds uncommitted changes or commits no remote has — a run that died
   before pushing. In that slot, commit and push them to their branch; when that
-  branch is not the item you came for, push to `wip/<issue>` and say so on that
-  issue. Then `start` again.
+  branch is not the item you came for, push to `wip/<KEY>` and say so on that
+  ticket. Then `start` again.
 - your branch has local commits not on origin, or is checked out in a slot
   that is in use or unsaved: save or push them the same way.
 
@@ -102,7 +102,7 @@ your slot and build again before believing either result.
 
 ## Items
 
-`work/items/<n>.md` is a cache the script keeps per issue: its branch, last
+`work/items/<KEY>.md` is a cache the script keeps per ticket: its branch, last
 slot, pull request, state, when a run last started on it (`seen_at`), and how
 often a run died on it (`abandoned`). It is local to this sandbox and never
 pushed — not to `repo`, not to the backup. What is true lives in the labels,
@@ -113,7 +113,7 @@ but a warm slot. The precheck uses it to
   whichever run looked at it last;
 - list an item `waiting-lock` once the lock is free, and `waiting-env` once an
   Environment is ([environments.md](environments.md) → **At the limit**);
-- say how often a run died on a claimed issue — the second time, release it.
+- say how often a run died on a claimed ticket — the second time, release it.
 
 ## The exclusive lock
 
@@ -144,12 +144,12 @@ writes:
   rebase, its branch deleted — are pushed; the slot is left on the default
   branch's tip.
 - **`pr-opened`:** the pull request is open, opened by `author`, says
-  `Fixes #<n>`, carries this run's session link, and `label_mine` when set.
-- **Every other outcome:** a comment by `author` on the issue or its pull
+  `Fixes <KEY>`, carries this run's session link, and `label_mine` when set.
+- **Every other outcome:** a comment by `author` on the ticket or its pull
   request, written or edited since this run started, carrying this run's
   session id — the link from `session-link.sh` does; without `app_url`, write
   `Session <id>`.
-- **`needs-info`, `blocked`, `released`:** the claim is off the issue — the
+- **`needs-info`, `blocked`, `released`:** the claim is off the ticket — the
   claimed label, and `label_mine` when set;
   `needs-info` carries `label_needs_info`, `blocked` the failed label.
 
@@ -159,10 +159,10 @@ says `report=unverified`.
 
 **A report says what a person needs, in a few lines:** what this run did, where
 the item stands, what happens next and who acts — the agent on its next run, a
-reviewer, the issue's author. A pull request's own round comment
+reviewer, the ticket's reporter. A pull request's own round comment
 ([babysit.md](babysit.md)) is that report. For outcomes that have nothing else
 to post — `waiting-lock`, `waiting-env`, `nothing`, a resumed run's progress — keep one
-status comment per issue and edit it in place rather than adding a new one:
+status comment per ticket and edit it in place rather than adding a new one:
 its first line `<!-- software-developer:status -->`, then the state and this
 run's link.
 

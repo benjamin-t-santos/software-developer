@@ -57,18 +57,26 @@ export const KNOWN = [
   "work_repo",
   "work_account",
   "slack_channel",
-  "slack_handoff",
   "slack_ui_review",
   "slack_automerge",
   "slack_people",
   "schedules",
-  "skill_grill",
-  "skill_file_issue",
   "repos_also",
 ] as const;
 
-/** Keys 3.0.0 retired — CHANGELOG.md → 3.0.0 says what each became. */
-export const RETIRED = ["cluster", "cluster_install", "cluster_uninstall", "cluster_delete", "verify_cluster"] as const;
+/** Keys a major version retired — CHANGELOG.md says what each became (3.0.0: the cluster keys; 7.0.0: the Slack ones). */
+export const RETIRED = [
+  "cluster",
+  "cluster_install",
+  "cluster_uninstall",
+  "cluster_delete",
+  "verify_cluster",
+  // the Slack flows that filed and grilled GitHub issues: the tracker is Jira,
+  // and filing there has no verb yet
+  "skill_grill",
+  "skill_file_issue",
+  "slack_handoff",
+] as const;
 
 const SLUG = /^([A-Za-z0-9.-]+\/)?[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
@@ -141,18 +149,6 @@ function configChecks(kit: Kit, r: Report): void {
       "the id describe_channel lists for it, e.g. C0123ABCD, not #name",
     );
   else r.ok("config.slack_channel", `${slack} — that Slack reaches it, only describe_channel can tell`);
-  const handoff = cfg.get("slack_handoff");
-  if (["", "anyone", "people", "off"].includes(handoff)) {
-    if (!slack) {
-      if (handoff) r.warn("config.slack_handoff", "set, but slack_channel is not — nobody can hand off");
-    } else
-      r.ok("config.slack_handoff", `${handoff || "anyone"} may hand off an issue from Slack (docs/slack.md → Routing)`);
-  } else
-    r.fail(
-      "config.slack_handoff",
-      `'${handoff}' is not anyone, people or off`,
-      "write one of them, or leave it out for anyone",
-    );
   const uiChat = cfg.get("slack_ui_review");
   if (!uiChat)
     r.ok("config.slack_ui_review", "unset — no post when a pull request waits for a review in its Environment");
@@ -189,7 +185,7 @@ function configChecks(kit: Kit, r: Report): void {
   const people = cfg.get("slack_people");
   const pairs = slackPeople(people);
   const words = people.split(/[\s,]+/).filter(Boolean);
-  if (!people) r.ok("config.slack_people", "unset — nobody hears of an issue they handed off in a direct message");
+  if (!people) r.ok("config.slack_people", "unset — nobody hears of a ticket they handed off in a direct message");
   else if (pairs.size !== words.length)
     r.fail(
       "config.slack_people",
@@ -199,7 +195,7 @@ function configChecks(kit: Kit, r: Report): void {
   else
     r.ok(
       "config.slack_people",
-      `${[...pairs.keys()].join(" ")} hear of an issue they handed off in a direct message (docs/notify.md → A direct message)`,
+      `${[...pairs.keys()].join(" ")} hear of a ticket they handed off in a direct message (docs/notify.md → A direct message)`,
     );
   const app = cfg.get("app_url");
   if (app && !/^https?:\/\/\S+$/.test(app))
@@ -359,28 +355,6 @@ function structureChecks(kit: Kit, r: Report): void {
           installFix,
         );
     }
-  }
-  for (const role of ["grill", "file_issue"]) {
-    const sk = cfg.get(`skill_${role}`);
-    const def = join(".agents", "defaults", role.replaceAll("_", "-"), "SKILL.md");
-    if (!sk) {
-      if (existsSync(join(home, def))) r.ok(`harness.skill_${role}`, `unset — the default, ${def}`);
-      else
-        r.fail(
-          `harness.skill_${role}`,
-          `unset, and the default ${def} is missing`,
-          "restore it from the definition, or name the repository's skill",
-        );
-    } else if (existsSync(join(work, ".claude", "skills", sk, "SKILL.md")))
-      r.ok(`harness.skill_${role}`, `${sk}, the repository's`);
-    else
-      r.fail(
-        `harness.skill_${role}`,
-        `'${sk}' is not a skill in work/.claude/skills`,
-        `a directory name from: ${list(join(work, ".claude", "skills"))
-          .map((s) => `${s} `)
-          .join("")}— or leave skill_${role} out`,
-      );
   }
   if (existsSync(join(work, "AGENTS.md"))) r.ok("work.AGENTS", "present");
   else r.fail("work.AGENTS", "missing — a harness started in work/ never finds CLAUDE.md", `seed it — ${fixCfg}`);

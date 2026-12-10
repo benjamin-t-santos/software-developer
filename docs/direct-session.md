@@ -3,21 +3,19 @@
 Read this when the operator asks you for work in the chat, in either `mode`.
 The operator is the one reading this turn: a question goes to them, here, and
 a skill's step that waits for a person waits for them — not for a comment on
-GitHub. A question only an issue's author can answer still goes on the issue.
+GitHub. A question only a ticket's author can answer still goes on the ticket.
 
-## Every change has an issue
+## Every change has a ticket
 
-Every pull request says `Fixes #<n>` (`CLAUDE.md` → **Rules**), so work starts
-from an issue:
+Every pull request says `Fixes <KEY>` (`CLAUDE.md` → **Rules**), so work starts
+from a ticket:
 
 - **One is named**: it is the item. Work it as the tick does, from
   `run-state.sh start` (`CLAUDE.md` → **The tick**) — the claim, the slot and
   the report included.
-- **None is**: draft it — through `skill_file_issue`, else
-  `.agents/defaults/file-issue/` — with what will be different when it is done
-  and how a test will show it. Show the draft, and file it only once the
-  operator approves it, without the hand-off label: a tick would race you for
-  it. Then it is the item, as above.
+- **None is**: ask the operator for the ticket. A run cannot create one, so
+  they file it in Jira, and the hand-off label on it, or your being told its
+  key here, makes it the item. A hand-off is a label on a ticket, not a Slack message.
 
 ## Interactive
 
@@ -36,5 +34,5 @@ precheck wakes nothing. What changes for a run:
   [babysit.md](babysit.md) → **Each time you hold one** says, its comment with
   this run's session link, then `finish pr-updated`.
 - **Done** — merged, or the operator drops it: take the claim off
-  its issue, comment the issue, `finish released`. Giving up is the same, the
+  its ticket, comment the ticket, `finish released`. Giving up is the same, the
   comment saying why: there is no failed label to swap in, and nobody to wake.

@@ -443,7 +443,6 @@ export class Sandbox {
     for (const f of [".gitignore", "VERSION", "kit.yaml"])
       writeFileSync(join(this.home, f), readFileSync(join(ROOT, f)));
     this.write(".agents/skills/implement-issue/SKILL.md", "");
-    for (const d of ["grill", "file-issue"]) this.write(`.agents/defaults/${d}/SKILL.md`, "");
     symlinkSync("../.agents/skills", join(this.home, ".claude", "skills"));
     this.git(["init", "-q"]);
     this.git(["add", "-A"]);

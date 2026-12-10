@@ -113,13 +113,13 @@ post it at once ([`docs/notify.md`](../../../docs/notify.md)); `park` and
 ([`docs/babysit.md`](../../../docs/babysit.md) → **The required check**).
 
 [`docs/exclusive.md`](../../../docs/exclusive.md) for what to do when it
-misbehaves. When `verify_environment` is set, run it too, in the issue's own
-Environment, `issue-<n>`, and with no lock ([`docs/environments.md`](../../../docs/environments.md)):
+misbehaves. When `verify_environment` is set, run it too, in the ticket's own
+Environment, `issue-<key>`, and with no lock ([`docs/environments.md`](../../../docs/environments.md)):
 
 ```sh
 $RS room                       # reuse, create, or delete one first; refused: push, finish waiting-env
 $RS phase "verify_environment"
-<verify_environment, {environment} as issue-<n>>
+<verify_environment, {environment} as issue-<key>>
 $RS checked verify_environment pass|fail|skipped [cause]
 ```
 
@@ -162,11 +162,11 @@ look at first.
 running app, or labelled `label_ui_review`, that the install can show for real
 ([`docs/environments.md`](../../../docs/environments.md)): once the pull request is ready for
 review, and before you park it, `$RS room`, then `$RS phase
-"demo_environment"` and its command for `issue-<n>` in the background. Take the
+"demo_environment"` and its command for `issue-<key>` in the background. Take the
 screenshots in it, and add the `## Demo` section to the body
 ([`docs/environments.md`](../../../docs/environments.md) → **Linked from its
 pull request**). It never holds the pull request back: no room, or an install
-that fails, is one line there, and a later round tries again. Then `Fixes #<n>` on its own line — in another repository
+that fails, is one line there, and a later round tries again. Then `Fixes <KEY>` on its own line — for an issue of another repository
 `Fixes <repo>#<n>` or `Part of <repo>#<n>`, one of them closing it — and last
 `Written by this agent — <link>` from `bash "$HOME/scripts/session-link.sh"`.
 With `label_mine` set it carries that label from the start: without it, no

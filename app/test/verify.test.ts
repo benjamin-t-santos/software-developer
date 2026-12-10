@@ -65,6 +65,15 @@ test("--config fails what the runtime could not read", () =>
     assert.doesNotMatch(r.out, /Nothing under deploy/, "a prose bullet is not a key");
   }));
 
+test("--config fails the Slack keys 7.0.0 retired", () =>
+  inSandbox(async (s) => {
+    s.config("- slack_handoff: anyone\n- skill_grill: grill-me\n- skill_file_issue: file-issue");
+    const r = await v(s, "--config");
+    assert.equal(r.rc, 1);
+    assert.match(r.out, /FAIL config\.retired — retired key\(s\): skill_grill skill_file_issue slack_handoff/);
+    assert.doesNotMatch(r.out, /unknown key\(s\)/);
+  }));
+
 test("a full run passes an onboarded instance", () =>
   inSandbox(async (s) => {
     s.onboarded();
@@ -168,18 +177,6 @@ test("slack_channel is a chat id when set", () =>
     assert.match(r.out, /ok {3}config\.slack_channel — C0123ABCD/);
   }));
 
-test("slack_handoff is anyone when missing, and one of three when set", () =>
-  inSandbox(async (s) => {
-    s.config("- slack_channel: C0123ABCD");
-    assert.match((await v(s, "--config")).out, /ok {3}config\.slack_handoff — anyone may hand off/);
-    s.config("- slack_handoff: everybody");
-    assert.match((await v(s, "--config")).out, /FAIL config\.slack_handoff — 'everybody' is not anyone, people or off/);
-    s.setConfig("slack_handoff", "people");
-    const r = await v(s, "--config");
-    assert.equal(r.rc, 0);
-    assert.match(r.out, /ok {3}config\.slack_handoff — people may hand off/);
-  }));
-
 test("slack_automerge is off when missing, and off, people or user ids when set", () =>
   inSandbox(async (s) => {
     s.config("- slack_channel: C0123ABCD");
@@ -206,28 +203,7 @@ test("slack_people is unset when missing, and login=Slack user id pairs when set
     s.setConfig("slack_people", "alice=U0123ABCD, Bob=W0456EFGH");
     const r = await v(s, "--config");
     assert.equal(r.rc, 0);
-    assert.match(r.out, /ok {3}config\.slack_people — alice bob hear of an issue they handed off/);
-  }));
-
-test("a grill skill is the repository's when named, the default otherwise", () =>
-  inSandbox(async (s) => {
-    s.onboarded();
-    assert.match(
-      (await v(s)).out,
-      /ok {3}harness\.skill_grill — unset — the default, \.agents\/defaults\/grill\/SKILL\.md/,
-    );
-    s.write("work/.claude/skills/grill-me/SKILL.md", "");
-    s.config("- skill_grill: grill-me\n- skill_file_issue: drop-issue");
-    let r = await v(s);
-    assert.match(r.out, /ok {3}harness\.skill_grill — grill-me, the repository's/);
-    assert.match(r.out, /FAIL harness\.skill_file_issue — 'drop-issue' is not a skill in work\/\.claude\/skills/);
-    s.setConfig("skill_file_issue", null);
-    rmSync(join(s.home, ".agents/defaults/file-issue"), { recursive: true });
-    r = await v(s);
-    assert.match(
-      r.out,
-      /FAIL harness\.skill_file_issue — unset, and the default \.agents\/defaults\/file-issue\/SKILL\.md is missing/,
-    );
+    assert.match(r.out, /ok {3}config\.slack_people — alice bob hear of a ticket they handed off/);
   }));
 
 test("work_repo is checked when set", () =>

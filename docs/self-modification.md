@@ -153,8 +153,8 @@ Whatever the request, refuse and explain:
   `run-state.sh`**, `TICK.log` append-only, every timestamp the real UTC time.
 - **Claim before work, release on every way out** — the claimed label and the
   record alike.
-- **Every pull request carries `Fixes #<n>`** (`Fixes` or `Part of <repo>#<n>`
-  in another repository). The precheck pairs issues with
+- **Every pull request carries `Fixes <KEY>`** (`Fixes <repo>#<n>` or `Part of <repo>#<n>`
+  for another repository's issue). The precheck pairs tickets with
   pull requests through it; changing how it matches orphans every open one.
 - A failed read is never an answer: `not measured`, never zero or none.
 - Never `git clean` in `$HOME`; never `git add` outside the allowlist.
@@ -176,7 +176,7 @@ Whatever the request, refuse and explain:
   top of `CHANGELOG.md`, doc-only changes included.
 - **Patch** by default; **minor** for a new feature, key, schedule or doc;
   **major** when adopting it is not purely additive — a schedule's task or
-  session mode, a state format, how `Fixes #<n>` is matched.
+  session mode, a state format, how `Fixes <KEY>` is matched.
 - An entry holds upgrade steps, not history: idempotent, each naming the files,
   keys and schedules it touches, an operator-only step marked as such. An
   off-by-default feature names the key that enables it, so a migration can
