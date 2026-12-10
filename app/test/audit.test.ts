@@ -62,12 +62,10 @@ test("a busy week, counted", () =>
       })
       .on(/^x/, null);
     s.github.prViews = [{ reviewDecision: "REVIEW_REQUIRED" }, { reviewDecision: "APPROVED" }];
-    s.github.graphqlData = graphqlOf(
-      [
-        { number: 4, title: "x", url: "u", reviewDecision: "REVIEW_REQUIRED", latestReviews: [], body: "Fixes ABC-3" },
-        { number: 9, title: "y", url: "u", reviewDecision: "APPROVED", latestReviews: [], body: "Fixes ABC-8" },
-      ],
-    );
+    s.github.graphqlData = graphqlOf([
+      { number: 4, title: "x", url: "u", reviewDecision: "REVIEW_REQUIRED", latestReviews: [], body: "Fixes ABC-3" },
+      { number: 9, title: "y", url: "u", reviewDecision: "APPROVED", latestReviews: [], body: "Fixes ABC-8" },
+    ]);
     s.jira.tickets = [
       { key: "ABC-3", title: "Three", labels: ["agent/in-progress"] },
       { key: "ABC-5", title: "Five", labels: ["agent/in-progress"] },
@@ -89,7 +87,7 @@ test("a busy week, counted", () =>
     assert.match(r.out, /session=c/);
     assert.match(r.out, /warn runs\.diagnostic — 1/);
     assert.match(r.out, /warn prs\.waiting — older than a week, not approved: #4$/m);
-    assert.match(r.out, /warn issues\.orphaned — claimed, no pull request: #5/);
+    assert.match(r.out, /warn issues\.orphaned — claimed, no pull request: ABC-5/);
     assert.match(r.out, /ok {3}definition\.version/);
   }));
 
@@ -172,9 +170,9 @@ test("every required check that did not pass is red, a cause in two runs is one 
       .on(/^repos\/acme\/widgets\/rules\/branches\//, [{ type: "pull_request" }])
       .on(/^repos\/acme\/widgets\/rulesets/, [{ name: "main-protection", enforcement: "disabled" }]);
     const r = await s.run(audit, []);
-    assert.match(r.out, /FAIL checks\.required — verify_exclusive did not run on #3: image build: UnknownIssuer/);
-    assert.match(r.out, /FAIL checks\.required — verify_exclusive did not run on #5/);
-    assert.doesNotMatch(r.out, /checks\.required — .*#7/, "a pass is not red");
+    assert.match(r.out, /FAIL checks\.required — verify_exclusive did not run on ABC-3: image build: UnknownIssuer/);
+    assert.match(r.out, /FAIL checks\.required — verify_exclusive did not run on ABC-5/);
+    assert.doesNotMatch(r.out, /checks\.required — .*ABC-7/, "a pass is not red");
     assert.match(r.out, /FAIL checks\.repeated — verify_exclusive: image build: UnknownIssuer — in 2 runs this week/);
     assert.match(
       r.out,

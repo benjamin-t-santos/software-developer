@@ -131,7 +131,7 @@ export class Kit {
   get babysitMaxHours(): number {
     return this.cfg.int("babysit_max_hours", 4);
   }
-  /** The Jira site the tickets come from, as a host: `acme.atlassian.net`. Missing: no tracker. */
+  /** The Jira site the tickets come from, as a host: `jsw.example.com`. Missing: no tracker. */
   get jiraSite(): string {
     return this.cfg
       .get("jira_site")
@@ -142,6 +142,10 @@ export class Kit {
   /** The Jira project the tickets come from; missing: every project the token reaches. */
   get jiraProject(): string {
     return this.cfg.get("jira_project");
+  }
+  /** The Jira component the tickets are in; missing: the whole project. */
+  get jiraComponent(): string {
+    return this.cfg.get("jira_component");
   }
   /** The tracker, or undefined when `jira_site` is missing: then there are no tickets to read. */
   get jira(): Jira | undefined {

@@ -39,6 +39,11 @@ a line in any other shape is invisible, not wrong.
 
 - `repo` — `owner/name`, checked out at `work/<name>` — missing, clone it
   first. Missing: the checkout's remote, or the precheck says so.
+- `jira_site` — the Jira host the tickets come from, `jsw.example.com`: a
+  Server or Data Center site, read over REST v2. Missing: no tracker, so no
+  ticket is listed. `jira_project` — the project key, `ABC`; missing: every
+  project the token reaches. `jira_component` — the component the tickets are
+  in, `Checkout`; missing: the whole project.
 - `author` — the login you push as; yours carry `label_mine` too, when set.
 - `app_url` — the platform's address, for the session link on every pull
   request. Missing: pull requests carry none, and say why.

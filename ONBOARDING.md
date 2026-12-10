@@ -196,6 +196,9 @@ that is not one of them fails verification, because nothing would ever read it:
 
 ```markdown
 - repo: owner/name
+- jira_site: jsw.example.com
+- jira_project: ABC
+- jira_component: Checkout
 - author: the-login-you-push-as
 - app_url: https://platform.example.com
 - operator: Alice Example

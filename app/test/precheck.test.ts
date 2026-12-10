@@ -25,7 +25,10 @@ const gql = (s: Sandbox, prs: R[] = [], handoff: R[] = [], claimed: R[] = []) =>
       typeof l === "string" ? l : (l.name ?? ""),
     ) ?? [label],
   });
-  s.jira.tickets = [...handoff.map((i) => ticket(i, "agent/implement")), ...claimed.map((i) => ticket(i, "agent/in-progress"))];
+  s.jira.tickets = [
+    ...handoff.map((i) => ticket(i, "agent/implement")),
+    ...claimed.map((i) => ticket(i, "agent/in-progress")),
+  ];
 };
 /** Every slot held by a live run, its last sign `quietMin` ago. */
 function full(s: Sandbox, quietMin = 5): void {
@@ -107,7 +110,8 @@ test("stuck_after_min is read from CONFIG.md", () =>
 
 test("a dead run's slot is freed, and its item named", () =>
   inSandbox(async (s) => {
-    for (const k of [1, 2, 3]) s.lock(`slot-${k}`, { session: `sess-${k}`, item: k === 1 ? "ABC-1" : String(k), slot: String(k) });
+    for (const k of [1, 2, 3])
+      s.lock(`slot-${k}`, { session: `sess-${k}`, item: k === 1 ? "ABC-1" : String(k), slot: String(k) });
     s.lock("item-ABC-1", { session: "sess-1", item: "ABC-1", slot: "1" });
     s.runtime.running = new Set(["sess-2", "sess-3"]);
     gql(s, [], [], [{ number: 1, title: "One", url: "https://gh/1" }]);
@@ -332,7 +336,13 @@ test("a parked item is its session's: the precheck leaves it while something wil
 
 /** #4 parked by sess-a, its last round `roundMin` ago, the precheck watching it. */
 function watched(s: Sandbox, roundMin = 60, state = "in-review"): void {
-  s.item("ABC-4", { state, pr: "40", session: "sess-a", round_at: s.clock.ago(roundMin), seen_at: s.clock.ago(roundMin) });
+  s.item("ABC-4", {
+    state,
+    pr: "40",
+    session: "sess-a",
+    round_at: s.clock.ago(roundMin),
+    seen_at: s.clock.ago(roundMin),
+  });
   s.lock("item-ABC-4", {
     session: "sess-a",
     item: "ABC-4",

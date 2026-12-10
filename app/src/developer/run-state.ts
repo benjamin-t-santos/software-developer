@@ -242,7 +242,9 @@ class RunState {
     const woke = held?.owner.woke ?? "";
     if (!this.locks.take(`item-${item}`, { item })) {
       const o = held?.owner;
-      this.say(`item ${itemRef(item)} is held by session ${o?.session ?? ""}, at "${o?.phase ?? ""}" — take the next one.`);
+      this.say(
+        `item ${itemRef(item)} is held by session ${o?.session ?? ""}, at "${o?.phase ?? ""}" — take the next one.`,
+      );
       return 1;
     }
     // an item whose pull requests all merged or closed only needs its release
@@ -817,7 +819,9 @@ class RunState {
       (lock.owner.watched === "precheck" || !waiterAlive(lock.owner, this.locks.boot, this.locks.livePids))
     ) {
       this.watchParked(lock.name);
-      this.out(`${itemRef(item)}: the precheck watches it, and messages this session when something lands. End the turn.`);
+      this.out(
+        `${itemRef(item)}: the precheck watches it, and messages this session when something lands. End the turn.`,
+      );
       return 5;
     }
     const pid = this.deps.env.SD_WAITER_PID || String(process.pid);

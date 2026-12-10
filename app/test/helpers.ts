@@ -25,8 +25,9 @@ export const ROOT = join(APP, "..");
 export const CONFIG = `Set up during onboarding.
 
 - repo: acme/widgets
-- jira_site: acme.atlassian.net
+- jira_site: jsw.example.com
 - jira_project: ABC
+- jira_component: Checkout
 - author: dev-bot
 - app_url: https://platform.example.com
 - mode: autonomous
@@ -94,12 +95,17 @@ export class FakeJira implements Jira {
       description: "",
       labels: this.labelsOf(t),
       status: "To Do",
-      url: t.url ?? `https://acme.atlassian.net/browse/${t.key}`,
+      url: t.url ?? `https://jsw.example.com/browse/${t.key}`,
       updated: t.updated ?? "2026-02-06T10:00:00.000+0000",
       reporter: "",
     };
   }
-  async labelled(_project: string, label: string): Promise<readonly JiraIssue[] | undefined> {
+  async labelled(
+    _project: string,
+    label: string,
+    _limit = 50,
+    _component = "",
+  ): Promise<readonly JiraIssue[] | undefined> {
     this.calls.push(`labelled ${label}`);
     if (this.down) return undefined;
     return this.tickets.filter((t) => this.labelsOf(t).includes(label)).map((t) => this.issueOf(t));
@@ -131,7 +137,7 @@ export class FakeJira implements Jira {
     this.calls.push(`labeller ${key} ${label}`);
     return this.down ? "" : (this.labellers.get(`${key}:${label}`) ?? "");
   }
-  async comments(key: string, since = ""): Promise<readonly JiraComment[] | undefined> {
+  async comments(key: string, _since = ""): Promise<readonly JiraComment[] | undefined> {
     this.calls.push(`comments ${key}`);
     if (this.down) return undefined;
     // `since` is filtered by the tracker, and the fake does not: a test's comment is the run's report
@@ -263,7 +269,6 @@ const clone = (v: unknown): unknown => (v === undefined ? undefined : structured
 
 /** The pull requests in `gh --json` shape, as the precheck's GraphQL query asks for them. */
 export function graphqlOf(prs: readonly Record<string, unknown>[] = []): unknown {
-  const nodes = (labels: unknown) => ({ nodes: labels ?? [] });
   return {
     prs: {
       nodes: prs.map((p) => ({

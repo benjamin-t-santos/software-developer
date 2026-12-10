@@ -27,7 +27,7 @@ import { run } from "../factory/proc.ts";
 import type { SessionInfo } from "../factory/runtime.ts";
 import { epoch, iso, nowSeconds } from "../factory/time.ts";
 import { parseChecked } from "./checks.ts";
-import { ATTENDED_STALE_MIN, Kit } from "./kit.ts";
+import { ATTENDED_STALE_MIN, itemRef, Kit } from "./kit.ts";
 import { commentsSince, toComment } from "./pulls.ts";
 import { RunState, transcriptMtime } from "./run-state.ts";
 
@@ -272,7 +272,7 @@ export class ControlRoom {
     const now = nowSeconds(this.deps.clock);
     const listed = await this.deps.runtime.sessions();
     const sessions = listed && new Map(listed.map((s) => [s.id, s]));
-    // The Environment of the issue a slot works on, issue-<n>, when the instance
+    // The Environment of the issue a slot works on, issue-<key>, when the instance
     // uses them: null for one not made yet, undefined when the platform
     // did not answer.
     const perSlot = kit.usesEnvironments;
@@ -281,14 +281,16 @@ export class ControlRoom {
     const envOf = (k: string) =>
       envs === undefined
         ? undefined
-        : (envs.find((e) => issueOf(k) !== "" && e.name === `issue-${issueOf(k)}`) ?? null);
+        : (envs.find((e) => issueOf(k) !== "" && e.name === `issue-${issueOf(k).toLowerCase()}`) ?? null);
     const locks = await Promise.all(kit.locks.all().map((h) => lockView(kit, h, sessions, now)));
     const dirty = existsSync(join(kit.locks.dir, "exclusive.dirty"));
     // every issue's Environment, slot or not: one waits with its pull request for review
     const issueEnvs =
       envs === undefined
         ? undefined
-        : envs.filter((e) => /^issue-[0-9]+$/.test(e.name)).map((e) => ({ ...e, item: e.name.slice("issue-".length) }));
+        : envs
+            .filter((e) => /^issue-[a-z0-9][a-z0-9-]*$/.test(e.name))
+            .map((e) => ({ ...e, item: e.name.slice("issue-".length).toUpperCase() }));
     const n = kit.slotCount;
     const closed = kit.closedSlots;
     const slots = Array.from({ length: n }, (_, i) => {
@@ -363,7 +365,7 @@ export class ControlRoom {
     const tickets = async (label: string) =>
       jira === undefined
         ? []
-        : ((await jira.labelled(kit.jiraProject, label, 50)) ?? []).map((i) => ({
+        : ((await jira.labelled(kit.jiraProject, label, 50, kit.jiraComponent)) ?? []).map((i) => ({
             key: i.key,
             title: i.summary,
             url: i.url,
@@ -481,14 +483,14 @@ export class ControlRoom {
         alarms.push({
           level: "adv",
           code: "EXCL-LONG",
-          text: `the exclusive lock held ${l.held_min} min by #${l.item}`,
+          text: `the exclusive lock held ${l.held_min} min by ${itemRef(l.item)}`,
           item: l.item,
         });
       if (l.kind === "item" && l.parked_at && l.kept_by === "booking")
         alarms.push({
           level: "adv",
           code: "NO-WAITER",
-          text: `#${l.key} is parked with no waiter running: only its wake-up at ${l.wake_at} will bring its session back`,
+          text: `${itemRef(l.key)} is parked with no waiter running: only its wake-up at ${l.wake_at} will bring its session back`,
           item: l.key,
         });
     }
@@ -501,7 +503,7 @@ export class ControlRoom {
         alarms.push({
           level: "adv",
           code: "MULTI",
-          text: `session ${sid.slice(0, 8)} holds ${its.length} item locks (${its.map((i) => (i.startsWith("pr") ? i : `#${i}`)).join(", ")}): one run, one item (CLAUDE.md → The tick)`,
+          text: `session ${sid.slice(0, 8)} holds ${its.length} item locks (${its.map((i) => (i.startsWith("pr") ? i : itemRef(i))).join(", ")}): one run, one item (CLAUDE.md → The tick)`,
         });
     for (const s of slots)
       if (s.exists && !s.lock && ("dirty" in s ? s.dirty || s.unpushed : false))
@@ -515,7 +517,7 @@ export class ControlRoom {
         alarms.push({
           level: "alarm",
           code: "CHECK",
-          text: `#${f.item}: ${f.checked.check} ${f.checked.result === "fail" ? "failed" : "did not run"} on ${f.checked.commit} — ${f.checked.cause}${f.state === "blocked" ? " · held back from review" : ""}`,
+          text: `${itemRef(f.item)}: ${f.checked.check} ${f.checked.result === "fail" ? "failed" : "did not run"} on ${f.checked.commit} — ${f.checked.cause}${f.state === "blocked" ? " · held back from review" : ""}`,
           item: f.item,
         });
     for (const e of issueEnvs ?? [])
@@ -531,7 +533,7 @@ export class ControlRoom {
         alarms.push({
           level: "adv",
           code: "ORPHAN",
-          text: `#${f.item} claimed, no pull request, no run on it`,
+          text: `${itemRef(f.item)} claimed, no pull request, no run on it`,
           item: f.item,
         });
     for (const p of prs) {

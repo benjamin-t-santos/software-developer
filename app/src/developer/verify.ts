@@ -27,6 +27,9 @@ import { slackPeople } from "./reports.ts";
 /** Every key CONFIG.md may hold. `docs/self-modification.md` §2: CLAUDE.md, ONBOARDING and this list name the same keys. */
 export const KNOWN = [
   "repo",
+  "jira_site",
+  "jira_project",
+  "jira_component",
   "author",
   "app_url",
   "operator",

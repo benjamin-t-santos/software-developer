@@ -62,7 +62,6 @@ const obj = (v: unknown): Json => (v !== null && typeof v === "object" ? (v as J
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 
-
 /** `repos_also` as search qualifiers: `owner/*` searches the owner. */
 export function alsoScopes(patterns: readonly string[]): string {
   return patterns
@@ -150,11 +149,15 @@ export async function readJira(kit: Kit): Promise<{
 }> {
   const jira = kit.jira;
   if (jira === undefined)
-    return { handoff: [], claimed: [], because: "`jira_site` is missing from work/CONFIG.md, so there is no tracker to read" };
+    return {
+      handoff: [],
+      claimed: [],
+      because: "`jira_site` is missing from work/CONFIG.md, so there is no tracker to read",
+    };
   const project = kit.jiraProject;
   const [handoff, claimed] = await Promise.all([
-    jira.labelled(project, kit.labelHandoff),
-    jira.labelled(project, kit.labelClaimed),
+    jira.labelled(project, kit.labelHandoff, 50, kit.jiraComponent),
+    jira.labelled(project, kit.labelClaimed, 50, kit.jiraComponent),
   ]);
   if (handoff === undefined || claimed === undefined)
     return { handoff: [], claimed: [], because: `Jira at ${kit.jiraSite} could not be read` };
@@ -348,9 +351,7 @@ export function worklist(
   // A parked item whose pull requests all merged or closed, with no session
   // left to see it (its waiter and wake-up gone): release it, at no build cost.
   const openNamed = new Set(
-    snap.prs.flatMap((p) =>
-      issueRefs(p.body, root).concat(p.repo && p.repo !== root ? [] : [`pr${String(p.number)}`]),
-    ),
+    snap.prs.flatMap((p) => issueRefs(p.body, root).concat(p.repo && p.repo !== root ? [] : [`pr${String(p.number)}`])),
   );
   const releaseLine = (k: string) =>
     `- ${k.startsWith("pr") ? k : itemRef(k)} — its pull request is merged or closed: release the issue — docs/babysit.md`;

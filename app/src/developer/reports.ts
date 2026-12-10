@@ -105,13 +105,13 @@ export async function reported(
       if (mine && !labelsOf(p).includes(mine)) got.push(`does not carry ${mine}`);
       if (!body.includes(kit.me)) got.push("carries no session link");
       if (n && !issueRefs(body, kit.slug).includes(n))
-        got.push(other ? `does not say Fixes or Part of ${kit.slug}#${n}` : `does not say Fixes ${n}`);
+        got.push(other ? `does not say Fixes or Part of ${n}` : `does not say Fixes ${n}`);
       if (got.length > 0) missing.push(`pull request ${labelRef(ref, kit.slug)} ${got.join(", ")}`);
       if (n && closesRefs(body, kit.slug).includes(n)) closes = true;
     }
     if (n && !closes)
       missing.push(
-        `none of them says Fixes ${n} — the one in ${kit.slug} does, or else one of the others, as Part of ${kit.slug}#${n}`,
+        `none of them says Fixes ${n} — the one in ${kit.slug} does, or else one of the others, as Part of ${n}`,
       );
   } else {
     // the report is this run's comment, on the ticket or on its pull request
@@ -206,7 +206,7 @@ export async function slackThread(kit: Kit, itemIn: string, prsIn: string, chat:
   return ts;
 }
 
-const PAIR = /^([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)=([UW][A-Z0-9]+)$/;
+const PAIR = /^([A-Za-z0-9](?:[A-Za-z0-9._@+-]*[A-Za-z0-9])?)=([UW][A-Z0-9]+)$/;
 
 /** `slack_people`'s pairs, GitHub login → Slack user id; a word not shaped `login=U…` is left out. */
 export function slackPeople(value: string): Map<string, string> {

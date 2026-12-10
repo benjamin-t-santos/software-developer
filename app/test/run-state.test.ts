@@ -16,7 +16,11 @@ const PULL = /^repos\/[^/]+\/[^/]+\/pulls\/\d+$/;
 /** run-state as that session: every test session running, a comment from each on GitHub, and open tickets to start. */
 function world(s: Sandbox): void {
   for (const id of ["sess-a", "sess-b", "sess-c"]) s.runtime.running.add(id);
-  s.jira.tickets = Array.from({ length: 12 }, (_, i) => ({ key: `ABC-${i + 1}`, title: `Ticket ${i + 1}`, labels: ["agent/implement"] }));
+  s.jira.tickets = Array.from({ length: 12 }, (_, i) => ({
+    key: `ABC-${i + 1}`,
+    title: `Ticket ${i + 1}`,
+    labels: ["agent/implement"],
+  }));
   // every run's report is a comment on its ticket, carrying the session that wrote it
   for (const t of s.jira.tickets)
     s.jira.threads.set(t.key, [{ author: "dev-bot", text: "Done. sess-a sess-b sess-c", created: s.clock.ago(1) }]);
@@ -149,7 +153,7 @@ test("with slack_people set, who put the hand-off label on the ticket hears of i
       r.err,
       /notify: tell alice, who handed ABC-7 off, this needs-info in a direct message to Slack user U0123ABCD/,
     );
-    s.jira.labellers.set("ABC-7:agent/implement", "Alice");
+    s.jira.labellers.set("ABC-7:agent/implement", "dev-bot");
     await as(s, "sess-a", "start", "ABC-7", "feat/7");
     s.jira.tickets = [{ key: "ABC-7", title: "Ticket 7", labels: ["agent/implement", "agent/failed"] }];
     r = await as(s, "sess-a", "finish", "blocked");
@@ -729,14 +733,14 @@ test("several pull requests: Fixes on one, Part of on the others, and wait waits
     s.git(["-C", join(s.work, "slots/1"), "commit", "-qm", "x"]);
     s.git(["-C", join(s.work, "slots/1"), "push", "-q", "origin", "feat/7"]);
     s.write("work/items/ABC-7.md", `${s.read("work/items/ABC-7.md")}- babysat_out: yes\n`);
-    s.github.on(PULL, { state: "open", user: { login: "dev-bot" }, body: "Fixes ABC-7 sess-a" });
+    s.github.on(PULL, { state: "open", user: { login: "dev-bot" }, body: "Fixes #7 sess-a" });
     let r = await as(s, "sess-a", "finish", "pr-opened", "21", "beta/kits#30");
-    assert.equal(r.rc, 1, "beta/kits#30 says nothing about the ticket");
-    assert.match(r.err, /pull request beta\/kits#30 does not say Fixes ABC-7/);
-    // the other repository's pull request is a part of the same ticket
+    assert.equal(r.rc, 1, "a bare #7 names a pull request, not the ticket");
+    assert.match(r.err, /pull request beta\/kits#30 does not say Fixes or Part of ABC-7/);
     s.github.on(PULL, { state: "open", user: { login: "dev-bot" }, body: "Part of ABC-7 sess-a" });
     r = await as(s, "sess-a", "finish", "pr-opened", "21", "beta/kits#30");
-    assert.equal(r.rc, 0, r.err);
+    assert.equal(r.rc, 1, "nothing closes the ticket");
+    assert.match(r.err, /none of them says Fixes ABC-7/);
     s.write("work/items/ABC-7.md", s.read("work/items/ABC-7.md").replace(/^- babysat_out: .*\n/m, ""));
     s.github.on(PULL, PULL21);
     s.github.prViews = [
@@ -1113,7 +1117,7 @@ test("a parked item woken while every slot is busy stays parked, not freed", () 
     }
     const r = await s.run(runState, ["start", "ABC-7"], { CLAUDE_CODE_SESSION_ID: "sess-a", SD_LIVE_PIDS: "99" });
     assert.equal(r.rc, 1);
-    assert.match(r.err, /#7 stays parked/);
+    assert.match(r.err, /ABC-7 stays parked/);
     assert.match(s.read("locks/item-ABC-7/owner"), /^- parked_at: /m, "still parked");
     s.runtime.running.add("sess-e");
     assert.equal((await as(s, "sess-e", "start", "ABC-7", "feat/7")).rc, 1, "no other run takes it");
@@ -1364,7 +1368,11 @@ test("room at the limit takes back the cheapest: unlinked, then an idle draft, t
     s.originCheckout();
     s.config("- verify_environment: make e2e ENV={environment}\n- environments_max: 3\n- label_ui_review: qa:design");
     await as(s, "sess-a", "start", "ABC-7", "feat/7");
-    s.runtime.envs = [ENV("issue-abc-1", "2026-01-03T00:00:00Z"), ENV("issue-abc-2", "2026-01-01T00:00:00Z"), ENV("issue-abc-3")];
+    s.runtime.envs = [
+      ENV("issue-abc-1", "2026-01-03T00:00:00Z"),
+      ENV("issue-abc-2", "2026-01-01T00:00:00Z"),
+      ENV("issue-abc-3"),
+    ];
     // 1: approved, UI review · 2: approved, none · 3: a draft no run holds
     s.github.on(OPEN, {
       items: [linked(11, 1, { labels: [{ name: "qa:design" }] }), linked(12, 2), linked(13, 3, { draft: true })],
@@ -1418,7 +1426,7 @@ test("room with nothing to take back waits, and says once a day which pull reque
     assert.equal(r.rc, 1);
     assert.match(r.err, /#11: review it/);
     assert.match(r.err, /#12: a draft a run is working on/, "a parked run's draft is not taken");
-    assert.match(r.err, /notify: post 🧱 that #7 waits for an Environment.*slack_channel C0123ABCD/);
+    assert.match(r.err, /notify: post 🧱 that ABC-7 waits for an Environment.*slack_channel C0123ABCD/);
     assert.equal(s.field("items/ABC-7.md", "state"), "waiting-env");
     r = await as(s, "sess-a", "room");
     assert.doesNotMatch(r.err, /notify:/, "the same wall, said once a day");

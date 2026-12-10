@@ -7,7 +7,7 @@
 // person to review or merge. Read here, never deleted here: the app detects,
 // the agent acts.
 import type { EnvironmentInfo } from "../factory/runtime.ts";
-import type { Kit } from "./kit.ts";
+import { itemRef, type Kit } from "./kit.ts";
 
 type Json = Record<string, unknown>;
 const obj = (v: unknown): Json => (v !== null && typeof v === "object" ? (v as Json) : {});
@@ -48,7 +48,12 @@ export function holdersOf(envs: readonly EnvironmentInfo[], prs: readonly OpenPu
         approved: p.approved,
         ui: uiLabel === "" || p.labels.includes(uiLabel),
       };
-      return { name: e.name, item: e.name.slice("issue-".length), createdAt: e.createdAt ?? "", ...(pr ? { pr } : {}) };
+      return {
+        name: e.name,
+        item: e.name.slice("issue-".length).toUpperCase(),
+        createdAt: e.createdAt ?? "",
+        ...(pr ? { pr } : {}),
+      };
     });
 }
 
@@ -91,7 +96,7 @@ export function cheapest(
 export function asks(hs: readonly Holder[]): string[] {
   return hs.map((h) =>
     !h.pr
-      ? `${h.name}: a run is working on #${h.item}`
+      ? `${h.name}: a run is working on ${itemRef(h.item)}`
       : h.pr.approved
         ? `#${h.pr.number}: approved — merge it`
         : h.pr.draft
