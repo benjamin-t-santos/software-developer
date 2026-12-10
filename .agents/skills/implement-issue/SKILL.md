@@ -16,12 +16,15 @@ One issue, one branch, one pull request per repository it touches, in one run
 repositories**](../../../docs/runs.md) says. `CLAUDE.md` sets the
 rules this works within — the **Trust boundary** and the **Hard invariants**
 above all — and [`docs/runs.md`](../../../docs/runs.md) says what each
-`run-state.sh` call does. `$RS` below is `bash "$HOME/scripts/run-state.sh"`.
+`run-state.sh` call does. `$RS` below is `bash "$HOME/scripts/run-state.sh"`,
+and `$J` is `bash "$HOME/scripts/jira.sh"` — the tracker's verbs, so no run
+builds a REST call or reads a credential.
 
 ## 1. Read before you claim
 
-- The issue: its body, **every comment**, and what it links. The latest word
-  from a maintainer wins over the original body.
+- The ticket: `$J show <KEY>` — its summary, description, labels and who
+  handed it over — and **every comment**. The latest word from a maintainer
+  wins over the original description.
 - The repository's own guidance, in the checkout: `AGENTS.md`, `CLAUDE.md`,
   `CONTRIBUTING.md`, and the docs they point to for the area you will touch;
   and its skills, loaded beside this one — an implement, plan, babysit or
@@ -53,16 +56,16 @@ operator is, and both go to them ([`docs/direct-session.md`](../../../docs/direc
 ## 2. Start and claim
 
 ```sh
-$RS start <n> <branch>
-gh issue edit <n> -R <repo> --remove-label <handoff> --add-label <claimed>[,<label_mine>]
+$RS start <KEY> <branch>
+$J label <KEY> -<handoff> +<claimed>     # +<label_mine> too, when it is set
 ```
 
-`start` first: it is what keeps two runs off one issue, atomically, and a run
+`start` first: it is what keeps two runs off one ticket, atomically, and a run
 it refuses has nothing to undo — take the next item, or finish `nothing`. Then
-the claim, before your first commit, so the issue shows it is taken. The
-branch is the repository's convention, else `<type>/<n>-<slug>`
-(`feat/42-retry-flag`). Work in the slot `start` prints, and nowhere else. Exit
-`3`: [`runs.md`](../../../docs/runs.md) → **Slots**.
+the claim, in one edit, before your first commit, so the ticket shows it is
+taken. The branch is the repository's convention, else `<type>/<key>-<slug>`
+(`feat/proj-42-retry-flag`). Work in the slot `start` prints, and nowhere else.
+Exit `3`: [`runs.md`](../../../docs/runs.md) → **Slots**.
 
 Step 1's comment and label changes need no slot: an issue you only ask about
 is never started.
@@ -140,18 +143,13 @@ agent built it, so a reader knows whom to ask:
 Requested by <who> <where> — implemented by <agent>, <operator>'s agent
 ```
 
-- `<who>` `<where>`: the latest of the issue's `Filed from Slack at the
-  request of <name>` or `Handed off from Slack by <name>` lines of yours
-  ([`docs/slack.md`](../../../docs/slack.md)): `<name> in [Slack](<link>)`, the
-  link `get_message_link` gives for the `<!-- slack-thread: <chat> <ts> -->`
-  beside it (`chatId` `<chat>`, `messageTs` `<ts>`); none: `in Slack`. Else the
-  account that last put `label_handoff` on it, from
-  `gh api repos/<repo>/issues/<n>/events`: `@<login> on GitHub`. Asked in the
-  direct session: `<operator> in the direct session`.
+- `<who>` `<where>`: whoever handed it over — the `handed off by:` line `$J show`
+  prints, which is the person the ticket's changelog last shows putting
+  `label_handoff` on it: `<name> on Jira`. Nobody there: say `in Jira` alone,
+  never a guess. Asked in the direct session: `<operator> in the direct
+  session`.
 - `<agent>` is `$PLATFORM_AGENT_NAME`; `operator` missing: `— implemented by
   <agent>` alone.
-
-`scripts/public-check.sh` reads past the Slack link on this line alone.
 
 Then: what changed and why, how it was verified (the commands, and what
 `verify_exclusive` or `verify_environment` covered or why it did not run), its Environment's link when it

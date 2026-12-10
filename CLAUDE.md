@@ -115,7 +115,11 @@ in a slot of its own. What is true is what GitHub says — branches, labels, pul
 requests, comments. Every step below goes through `scripts/run-state.sh`:
 [`docs/runs.md`](docs/runs.md) says what each one does and why.
 
-- **First:** `bash "$HOME/scripts/run-state.sh" start <issue> [branch]` on the
+- **The tracker's verbs** are `bash "$HOME/scripts/jira.sh"` — `show <key>`,
+  `label <key> -<off> +<on>`, `comment <key> [file]`. Never a REST call of your
+  own: the credential is added on the way out, and the verbs are the one place
+  its shapes are written down.
+- **First:** `bash "$HOME/scripts/run-state.sh" start <key> [branch]` on the
   first item of the list. It takes the item and a slot, puts the slot on the
   branch, and prints where it is: work there and nowhere else. Refused, take
   the next item; none left, finish `nothing`.
