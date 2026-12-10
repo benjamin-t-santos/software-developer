@@ -19,16 +19,16 @@ item file, an Environment (`issue-abc-123`) and a pull request all name the
 same thing, and `Fixes #<n>` no longer pairs anything. GitHub is unchanged as
 the code side: clone, branch, push, pull request, review.
 
-The tracker is read and written over Jira's REST API by the app itself —
-tickets, labels, comments, who put the hand-off label on — so no run builds a
-REST call. The precheck says when Jira could not be read rather than counting
-it as no work, and `verify --live` runs the precheck's detection.
+`scripts/jira.sh` is the tracker's verbs — `show <KEY>`, `label <KEY> -<off>
++<on>`, `comment <KEY> [file]` — so no run builds a REST call. The precheck
+says when Jira could not be read rather than counting it as no work, and
+`verify --live` runs the precheck's detection.
 
 The Slack flows that filed and grilled GitHub issues are gone, with their keys
-(`skill_grill`, `skill_file_issue`, `slack_handoff`): the tracker client has
-no create yet, so a run can no longer create a ticket — `gh issue create` had
-no Jira equivalent; adding one restores it, and nothing needs it now. Slack's notifications, auto-merge and UI-review
-posts are unchanged.
+(`skill_grill`, `skill_file_issue`, `slack_handoff`): `jira.sh` has no
+`create`, so a run can no longer create a ticket — `gh issue create` had no
+Jira equivalent; adding `jira create` later restores it, and nothing needs it
+now. Slack's notifications, auto-merge and UI-review posts are unchanged.
 
 **Upgrade (operator only):**
 

@@ -13,8 +13,8 @@ from a ticket:
 - **One is named**: it is the item. Work it as the tick does, from
   `run-state.sh start` (`CLAUDE.md` → **The tick**) — the claim, the slot and
   the report included.
-- **None is**: ask the operator for the ticket. A run cannot create one, so
-  they file it in Jira, and the hand-off label on it, or your being told its
+- **None is**: ask the operator for the ticket. A run cannot create one
+  (`scripts/jira.sh` has `show`, `label` and `comment`), so they file it in Jira, and the hand-off label on it, or your being told its
   key here, makes it the item. A hand-off is a label on a ticket, not a Slack message.
 
 ## Interactive
