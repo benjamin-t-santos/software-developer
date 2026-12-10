@@ -41,15 +41,15 @@ test("a busy week, counted", () =>
     s.write(
       "work/TICK.log",
       [
-        `${a(20000)} pr-opened session=old issue=1 pr=2 minutes=99`,
-        `${a(3000)} pr-opened session=a issue=3 pr=4 minutes=30`,
+        `${a(20000)} pr-opened session=old issue=ABC-1 pr=2 minutes=99`,
+        `${a(3000)} pr-opened session=a issue=ABC-3 pr=4 minutes=30`,
         `${a(2000)} nothing session=b issue=- pr=- minutes=1`,
-        `${a(1500)} abandoned session=c issue=5 pr=- minutes=40 reason="sandbox idle"`,
+        `${a(1500)} abandoned session=c issue=ABC-5 pr=- minutes=40 reason="sandbox idle"`,
         `${a(1000)} diagnostic busy_since=x holder=-`,
-        `${a(500)} pr-updated session=d issue=3 pr=4 minutes=12`,
-        `${a(400)} resumed session=d issue=3 slot=1 pr=4 minutes=0 cause=waiter`,
-        `${a(300)} resumed session=d issue=3 slot=1 pr=4 minutes=0 cause=operator`,
-        `${a(200)} resumed session=e issue=3 slot=2 pr=4 minutes=0 cause=fresh prev=d`,
+        `${a(500)} pr-updated session=d issue=ABC-3 pr=4 minutes=12`,
+        `${a(400)} resumed session=d issue=ABC-3 slot=1 pr=4 minutes=0 cause=waiter`,
+        `${a(300)} resumed session=d issue=ABC-3 slot=1 pr=4 minutes=0 cause=operator`,
+        `${a(200)} resumed session=e issue=ABC-3 slot=2 pr=4 minutes=0 cause=fresh prev=d`,
         "",
       ].join("\n"),
     );
@@ -143,9 +143,9 @@ test("every required check that did not pass is red, a cause in two runs is one 
     s.write(
       "work/TICK.log",
       [
-        `${a(3000)} checked session=a issue=3 slot=1 pr=4 minutes=0 check=verify_exclusive result=skipped commit=abc cause="image build: UnknownIssuer"`,
-        `${a(2000)} checked session=b issue=5 slot=2 pr=6 minutes=0 check=verify_exclusive result=skipped commit=def cause="image build: UnknownIssuer"`,
-        `${a(1000)} checked session=c issue=7 slot=1 pr=8 minutes=0 check=verify_exclusive result=pass commit=fed`,
+        `${a(3000)} checked session=a issue=ABC-3 slot=1 pr=4 minutes=0 check=verify_exclusive result=skipped commit=abc cause="image build: UnknownIssuer"`,
+        `${a(2000)} checked session=b issue=ABC-5 slot=2 pr=6 minutes=0 check=verify_exclusive result=skipped commit=def cause="image build: UnknownIssuer"`,
+        `${a(1000)} checked session=c issue=ABC-7 slot=1 pr=8 minutes=0 check=verify_exclusive result=pass commit=fed`,
         "",
       ].join("\n"),
     );

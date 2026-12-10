@@ -13,9 +13,13 @@ const ISSUE = /^repos\/[^/]+\/[^/]+\/issues\/\d+$/;
 const COMMENTS = /^repos\/[^/]+\/[^/]+\/issues\/\d+\/comments/;
 const PULL = /^repos\/[^/]+\/[^/]+\/pulls\/\d+$/;
 
-/** run-state as that session: every test session running, a comment from each on GitHub, an unclaimed issue. */
+/** run-state as that session: every test session running, a comment from each on GitHub, and open tickets to start. */
 function world(s: Sandbox): void {
   for (const id of ["sess-a", "sess-b", "sess-c"]) s.runtime.running.add(id);
+  s.jira.tickets = Array.from({ length: 12 }, (_, i) => ({ key: `ABC-${i + 1}`, title: `Ticket ${i + 1}`, labels: ["agent/implement"] }));
+  // every run's report is a comment on its ticket, carrying the session that wrote it
+  for (const t of s.jira.tickets)
+    s.jira.threads.set(t.key, [{ author: "dev-bot", text: "Done. sess-a sess-b sess-c", created: s.clock.ago(1) }]);
   s.github
     .on(ISSUE, { labels: [] })
     .on(COMMENTS, [{ user: { login: "dev-bot" }, body: "Done. sess-a sess-b sess-c" }])
@@ -35,24 +39,24 @@ test("start takes the item and a slot, on a new branch", () =>
   inSandbox(async (s) => {
     world(s);
     s.originCheckout();
-    const r = await as(s, "sess-a", "start", "7", "feat/7-flag");
+    const r = await as(s, "sess-a", "start", "ABC-7", "feat/7-flag");
     assert.equal(r.rc, 0, r.err);
     assert.match(r.out, new RegExp(`slot 1: ${s.work}/slots/1 on feat/7-flag`));
     assert.equal(s.slot(1), "feat/7-flag");
-    assert.equal(s.field("items/7.md", "state"), "active");
-    assert.equal(s.field("items/7.md", "slot"), "1");
-    assert.equal((await as(s, "sess-a", "held")).out, "7");
+    assert.equal(s.field("items/ABC-7.md", "state"), "active");
+    assert.equal(s.field("items/ABC-7.md", "slot"), "1");
+    assert.equal((await as(s, "sess-a", "held")).out, "ABC-7");
   }));
 
 test("one item, one run; a second run takes another item and slot", () =>
   inSandbox(async (s) => {
     world(s);
     s.originCheckout();
-    await as(s, "sess-a", "start", "7", "feat/7");
-    const r = await as(s, "sess-b", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
+    const r = await as(s, "sess-b", "start", "ABC-7", "feat/7");
     assert.equal(r.rc, 1);
     assert.match(r.err, /held by session sess-a/);
-    assert.equal((await as(s, "sess-b", "start", "8", "feat/8")).rc, 0);
+    assert.equal((await as(s, "sess-b", "start", "ABC-8", "feat/8")).rc, 0);
     assert.equal(s.slot(2), "feat/8");
   }));
 
@@ -61,30 +65,30 @@ test("every slot in use refuses, and keeps nothing", () =>
     world(s);
     s.originCheckout();
     s.config("- slots: 1");
-    await as(s, "sess-a", "start", "7", "feat/7");
-    const r = await as(s, "sess-b", "start", "8", "feat/8");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
+    const r = await as(s, "sess-b", "start", "ABC-8", "feat/8");
     assert.equal(r.rc, 1);
     assert.match(r.err, /all 1 open slots of 1 are in use/);
-    assert.ok(!existsSync(join(s.locks, "item-8")), "kept the item it could not work on");
+    assert.ok(!existsSync(join(s.locks, "item-ABC-8")), "kept the item it could not work on");
   }));
 
 test("finish gives everything back and logs the run", () =>
   inSandbox(async (s) => {
     world(s);
     s.originCheckout();
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     mkdirSync(join(s.work, "slots/1/dist"));
     writeFileSync(join(s.work, "slots/1/dist/out"), "built\n");
     const r = await as(s, "sess-a", "finish", "released", "21");
     assert.equal(r.rc, 0, r.err);
     assert.deepEqual(locks(s), []);
-    assert.equal(s.field("items/7.md", "state"), "released");
-    assert.equal(s.field("items/7.md", "pr"), "21");
+    assert.equal(s.field("items/ABC-7.md", "state"), "released");
+    assert.equal(s.field("items/ABC-7.md", "pr"), "21");
     assert.equal(s.slot(1), "HEAD", "the slot lets go of the branch");
     assert.ok(existsSync(join(s.work, "slots/1/dist")), "the build output went with it");
-    assert.match(s.read("work/TICK.log"), /released session=sess-a issue=7 slot=1 pr=21 minutes=/);
-    await as(s, "sess-b", "start", "8", "feat/8");
-    await as(s, "sess-c", "start", "7");
+    assert.match(s.read("work/TICK.log"), /released session=sess-a issue=ABC-7 slot=1 pr=21 minutes=/);
+    await as(s, "sess-b", "start", "ABC-8", "feat/8");
+    await as(s, "sess-c", "start", "ABC-7");
     assert.equal(s.slot(1), "feat/8", "8 took the first free slot");
     assert.equal(s.slot(2), "feat/7", "7 resumes its branch from the item record");
   }));
@@ -95,65 +99,63 @@ test("with slack_channel set, park and finish say what to post, and only for a m
     s.originCheckout();
     s.github.on(PULL, PULL21);
     s.github.prViews = [view("OPEN", "APPROVED", "MERGEABLE", GREEN)];
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     let r = await as(s, "sess-a", "park", "21");
     assert.doesNotMatch(r.err, /notify:/, "unset: no posts");
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     s.config("- slack_channel: C0123ABCD");
-    s.write("work/items/7.md", s.read("work/items/7.md").replace(/^- notified: .*\n/m, ""));
+    s.write("work/items/ABC-7.md", s.read("work/items/ABC-7.md").replace(/^- notified: .*\n/m, ""));
     r = await as(s, "sess-a", "park", "21");
     assert.match(r.err, /notify: post that #21 is ready to merge to slack_channel C0123ABCD, and record its thread/);
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     r = await as(s, "sess-a", "park", "21");
     assert.doesNotMatch(r.err, /notify:/, "said once for the same pull request");
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     r = await as(s, "sess-a", "finish", "released", "21");
     assert.doesNotMatch(r.err, /notify:/, "merged: nothing left for a person to do");
-    await as(s, "sess-a", "start", "7", "feat/7");
-    s.github.on(ISSUE, { labels: [{ name: "agent/failed" }] });
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
+    s.jira.tickets = [{ key: "ABC-7", title: "Ticket 7", labels: ["agent/implement", "agent/failed"] }];
     r = await as(s, "sess-a", "finish", "blocked");
     assert.match(r.err, /notify: post this blocked to slack_channel C0123ABCD, and record its thread/);
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     r = await as(s, "sess-a", "finish", "waiting-lock");
     assert.doesNotMatch(r.err, /notify:/, "nothing for a person to do");
   }));
 
-test("with slack_people set, who handed the issue off on GitHub hears of its moments in a direct message", () =>
+test("with slack_people set, who put the hand-off label on the ticket hears of its moments in a direct message", () =>
   inSandbox(async (s) => {
     world(s);
     s.originCheckout();
     s.github.on(PULL, PULL21);
     s.github.prViews = [view("OPEN", "APPROVED", "MERGEABLE", GREEN)];
     s.config("- slack_people: alice=U0123ABCD dev-bot=U0999ZZZZ");
-    const labeled = (by: string) => ({ event: "labeled", label: { name: "agent/implement" }, actor: { login: by } });
-    s.github.on(/\/issues\/7\/events/, [
-      labeled("Alice"),
-      { event: "labeled", label: { name: "bug" }, actor: { login: "mallory" } },
-    ]);
-    await as(s, "sess-a", "start", "7", "feat/7");
+    s.jira.tickets = [{ key: "ABC-7", title: "Ticket 7", labels: ["agent/implement", "agent/needs-info"] }];
+    // the changelog names who put the hand-off label on: a person, not the bot
+    s.jira.labellers.set("ABC-7:agent/implement", "Alice");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     let r = await as(s, "sess-a", "park", "21");
     assert.match(
       r.err,
-      /notify: tell alice, who handed #7 off, that #21 is ready to merge in a direct message to Slack user U0123ABCD/,
+      /notify: tell alice, who handed ABC-7 off, that #21 is ready to merge in a direct message to Slack user U0123ABCD/,
     );
     assert.doesNotMatch(r.err, /notify: post/, "no slack_channel: no channel post");
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     r = await as(s, "sess-a", "park", "21");
     assert.doesNotMatch(r.err, /notify:/, "said once for the same pull request");
-    await as(s, "sess-a", "start", "7", "feat/7");
-    s.github.on(ISSUE, { labels: [{ name: "agent/needs-info" }] });
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
+    s.jira.tickets = [{ key: "ABC-7", title: "Ticket 7", labels: ["agent/needs-info"] }];
     r = await as(s, "sess-a", "finish", "needs-info");
     assert.match(
       r.err,
-      /notify: tell alice, who handed #7 off, this needs-info in a direct message to Slack user U0123ABCD/,
+      /notify: tell alice, who handed ABC-7 off, this needs-info in a direct message to Slack user U0123ABCD/,
     );
-    s.github.on(/\/issues\/7\/events/, [labeled("alice"), labeled("dev-bot")]);
-    await as(s, "sess-a", "start", "7", "feat/7");
-    s.github.on(ISSUE, { labels: [{ name: "agent/failed" }] });
+    s.jira.labellers.set("ABC-7:agent/implement", "Alice");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
+    s.jira.tickets = [{ key: "ABC-7", title: "Ticket 7", labels: ["agent/implement", "agent/failed"] }];
     r = await as(s, "sess-a", "finish", "blocked");
     assert.doesNotMatch(r.err, /notify:/, "handed off from Slack: its thread reaches who asked");
-    s.github.on(/\/issues\/7\/events/, [labeled("carol")]);
-    await as(s, "sess-a", "start", "7", "feat/7");
+    s.jira.labellers.set("ABC-7:agent/implement", "Carol");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     r = await as(s, "sess-a", "finish", "blocked");
     assert.doesNotMatch(r.err, /notify:/, "no pair for carol: nobody to tell");
   }));
@@ -165,22 +167,22 @@ test("with slack_ui_review set, park says to post a label_ui_review pull request
     s.github.on(PULL, PULL21);
     s.config("- label_ui_review: qa:design\n- slack_ui_review: C0456EFGH");
     s.github.prViews = [{ state: "OPEN", reviewDecision: "", isDraft: true, labels: [{ name: "qa:design" }] }];
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     let r = await as(s, "sess-a", "park", "21");
     assert.equal(r.rc, 0, r.err);
     assert.doesNotMatch(r.err, /notify:/, "a draft waits for nobody");
     s.github.prViews = [{ state: "OPEN", reviewDecision: "", isDraft: false, labels: [{ name: "other" }] }];
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     r = await as(s, "sess-a", "park", "21");
     assert.doesNotMatch(r.err, /notify:/, "not labelled: not reviewed in its Environment");
     s.github.prViews = [{ state: "OPEN", reviewDecision: "", isDraft: false, labels: [{ name: "qa:design" }] }];
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     r = await as(s, "sess-a", "park", "21");
     assert.match(
       r.err,
       /notify: post 🎨 that #21 waits for a review in its Environment, top-level to slack_ui_review C0456EFGH/,
     );
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     r = await as(s, "sess-a", "park", "21");
     assert.doesNotMatch(r.err, /notify:/, "said once for the same pull request");
   }));
@@ -190,7 +192,7 @@ test("a thread the item already has in Slack takes its posts, and only one the a
     world(s);
     s.originCheckout();
     s.config("- slack_channel: C0123ABCD");
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     s.github
       .on(ISSUE, {
         labels: [],
@@ -221,11 +223,11 @@ test("an item goes back to its own slot when it is free", () =>
   inSandbox(async (s) => {
     world(s);
     s.originCheckout();
-    await as(s, "sess-a", "start", "7", "feat/7");
-    await as(s, "sess-b", "start", "8", "feat/8");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
+    await as(s, "sess-b", "start", "ABC-8", "feat/8");
     await as(s, "sess-a", "finish", "nothing");
     await as(s, "sess-b", "finish", "nothing");
-    await as(s, "sess-c", "start", "8");
+    await as(s, "sess-c", "start", "ABC-8");
     assert.equal(s.slot(2), "feat/8", "slot 2, its last");
   }));
 
@@ -233,10 +235,10 @@ test("a slot with unsaved work is never switched", () =>
   inSandbox(async (s) => {
     world(s);
     s.originCheckout();
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     writeFileSync(join(s.work, "slots/1/new.txt"), "wip\n");
     s.runtime.running = new Set(["sess-b"]);
-    const r = await as(s, "sess-b", "start", "8", "feat/8");
+    const r = await as(s, "sess-b", "start", "ABC-8", "feat/8");
     assert.equal(r.rc, 3, "the dead run's slot holds unsaved work");
     assert.match(r.err, /uncommitted changes on feat\/7/);
     assert.ok(existsSync(join(s.work, "slots/1/new.txt")), "the work was thrown away");
@@ -248,7 +250,7 @@ test("a pull request merged by squash is saved: finish passes, and the slot leav
     world(s);
     s.originCheckout();
     const slot = join(s.work, "slots/1");
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     writeFileSync(join(slot, "seven"), "seven\n");
     s.git(["add", "seven"], slot);
     s.git(["commit", "-qm", "seven"], slot);
@@ -277,7 +279,7 @@ test("a pull request merged by squash is saved: finish passes, and the slot leav
     writeFileSync(join(c, "seven"), "seven, again\n");
     s.git(["commit", "-qam", "seven again"], c);
     s.git(["push", "-q", "origin", "main"], c);
-    r = await as(s, "sess-b", "start", "8", "feat/8");
+    r = await as(s, "sess-b", "start", "ABC-8", "feat/8");
     assert.equal(r.rc, 0, r.err);
     assert.equal(s.slot(1), "feat/8");
   }));
@@ -293,7 +295,7 @@ test("a branch on origin is checked out from its tip", () =>
     s.git(["add", "nine"], c);
     s.git(["commit", "-qm", "nine"], c);
     s.git(["push", "-q", "origin", "feat/9"], c);
-    const r = await as(s, "sess-a", "start", "9", "feat/9");
+    const r = await as(s, "sess-a", "start", "ABC-9", "feat/9");
     assert.equal(r.rc, 0, r.err);
     assert.ok(existsSync(join(s.work, "slots/1/nine")), "not on the remote tip");
   }));
@@ -302,38 +304,38 @@ test("sweep frees a dead run's locks and counts it on its item", () =>
   inSandbox(async (s) => {
     s.lock("slot-1", {
       session: "sess-x",
-      item: "7",
+      item: "ABC-7",
       slot: "1",
       since: s.clock.ago(30),
       phase: "building",
       phase_at: s.clock.ago(20),
     });
-    s.lock("item-7", { session: "sess-x", item: "7", slot: "1" });
-    s.lock("slot-2", { session: "sess-y", item: "8", slot: "2", boot: "boot-0" });
-    s.lock("slot-3", { session: "sess-z", item: "9", slot: "3" });
-    s.lock("slot-4", { session: "sess-r", item: "10", slot: "4", boot: "boot-0" });
-    s.lock("item-10", { session: "sess-r", item: "10", slot: "4", boot: "boot-0" });
+    s.lock("item-ABC-7", { session: "sess-x", item: "ABC-7", slot: "1" });
+    s.lock("slot-2", { session: "sess-y", item: "ABC-8", slot: "2", boot: "boot-0" });
+    s.lock("slot-3", { session: "sess-z", item: "ABC-9", slot: "3" });
+    s.lock("slot-4", { session: "sess-r", item: "ABC-10", slot: "4", boot: "boot-0" });
+    s.lock("item-ABC-10", { session: "sess-r", item: "ABC-10", slot: "4", boot: "boot-0" });
     s.runtime.running = new Set(["sess-z", "sess-r"]);
     const r = await s.run(runState, ["sweep"]);
-    assert.equal(r.out, "#7\n#8", "names the abandoned items");
+    assert.equal(r.out, "ABC-7\nABC-8", "names the abandoned items");
     assert.ok(
-      !existsSync(join(s.locks, "slot-1")) && !existsSync(join(s.locks, "item-7")),
+      !existsSync(join(s.locks, "slot-1")) && !existsSync(join(s.locks, "item-ABC-7")),
       "a dead session's locks stayed",
     );
     assert.ok(!existsSync(join(s.locks, "slot-2")), "a lock from an earlier boot, its session gone, stayed");
     assert.ok(existsSync(join(s.locks, "slot-3")), "freed a live run's slot");
     assert.ok(
-      existsSync(join(s.locks, "slot-4")) && existsSync(join(s.locks, "item-10")),
+      existsSync(join(s.locks, "slot-4")) && existsSync(join(s.locks, "item-ABC-10")),
       "freed a turn resumed after a restart",
     );
-    assert.equal(s.field("items/7.md", "abandoned"), "1");
-    assert.equal(s.field("items/7.md", "state"), "abandoned");
-    assert.match(s.read("work/TICK.log"), /abandoned session=sess-x issue=7 slot=1/);
+    assert.equal(s.field("items/ABC-7.md", "abandoned"), "1");
+    assert.equal(s.field("items/ABC-7.md", "state"), "abandoned");
+    assert.match(s.read("work/TICK.log"), /abandoned session=sess-x issue=ABC-7 slot=1/);
   }));
 
 test("a runtime that does not answer frees nothing", () =>
   inSandbox(async (s) => {
-    s.lock("slot-1", { session: "sess-x", item: "7", slot: "1" });
+    s.lock("slot-1", { session: "sess-x", item: "ABC-7", slot: "1" });
     s.runtime.down = true;
     await s.run(runState, ["sweep"]);
     assert.ok(existsSync(join(s.locks, "slot-1")), "freed on a guess");
@@ -341,26 +343,26 @@ test("a runtime that does not answer frees nothing", () =>
 
 test("an idle direct session keeps its locks for two hours", () =>
   inSandbox(async (s) => {
-    s.lock("slot-1", { session: "sess-c", item: "7", slot: "1", since: s.clock.ago(119) });
-    s.lock("item-7", { session: "sess-c", item: "7", slot: "1", since: s.clock.ago(119) });
-    s.lock("slot-2", { session: "sess-d", item: "8", slot: "2", since: s.clock.ago(121) });
-    s.lock("slot-3", { session: "sess-e", item: "9", slot: "3", since: s.clock.ago(300) });
+    s.lock("slot-1", { session: "sess-c", item: "ABC-7", slot: "1", since: s.clock.ago(119) });
+    s.lock("item-ABC-7", { session: "sess-c", item: "ABC-7", slot: "1", since: s.clock.ago(119) });
+    s.lock("slot-2", { session: "sess-d", item: "ABC-8", slot: "2", since: s.clock.ago(121) });
+    s.lock("slot-3", { session: "sess-e", item: "ABC-9", slot: "3", since: s.clock.ago(300) });
     s.runtime.chats = new Set(["sess-c", "sess-d", "sess-e"]);
     s.runtime.running = new Set(["sess-e"]);
     const r = await s.run(runState, ["sweep"]);
     assert.ok(
-      existsSync(join(s.locks, "slot-1")) && existsSync(join(s.locks, "item-7")),
+      existsSync(join(s.locks, "slot-1")) && existsSync(join(s.locks, "item-ABC-7")),
       "freed a direct session waiting on its operator",
     );
     assert.ok(!existsSync(join(s.locks, "slot-2")), "a stale direct session's lock stayed");
     assert.ok(existsSync(join(s.locks, "slot-3")), "freed a direct session running a turn");
-    assert.equal(r.out, "#8");
+    assert.equal(r.out, "ABC-8");
   }));
 
 test("an idle Slack session keeps its locks for two hours", () =>
   inSandbox(async (s) => {
-    s.lock("slot-1", { session: "sess-c", item: "7", slot: "1", since: s.clock.ago(30) });
-    s.lock("slot-2", { session: "sess-d", item: "8", slot: "2", since: s.clock.ago(30) });
+    s.lock("slot-1", { session: "sess-c", item: "ABC-7", slot: "1", since: s.clock.ago(30) });
+    s.lock("slot-2", { session: "sess-d", item: "ABC-8", slot: "2", since: s.clock.ago(30) });
     s.runtime.slack = new Set(["sess-c"]);
     await s.run(runState, ["sweep"]);
     assert.ok(existsSync(join(s.locks, "slot-1")), "freed a Slack session's lock");
@@ -371,14 +373,14 @@ test("one exclusive lock: a second item waits, and a dead holder leaves it dirty
   inSandbox(async (s) => {
     world(s);
     s.originCheckout();
-    await as(s, "sess-a", "start", "7", "feat/7");
-    await as(s, "sess-b", "start", "8", "feat/8");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
+    await as(s, "sess-b", "start", "ABC-8", "feat/8");
     let r = await as(s, "sess-a", "lock");
     assert.equal(r.rc, 0);
     assert.match(r.out, /lock: yours\./);
     r = await as(s, "sess-b", "lock");
     assert.equal(r.rc, 1, "the second waits");
-    assert.equal(s.field("items/8.md", "state"), "waiting-lock");
+    assert.equal(s.field("items/ABC-8.md", "state"), "waiting-lock");
     s.runtime.running = new Set(["sess-b"]);
     r = await as(s, "sess-b", "lock");
     assert.equal(r.rc, 0, "the holder died: it is freed");
@@ -391,47 +393,47 @@ test("nothing is held without a session id", () =>
   inSandbox(async (s) => {
     world(s);
     s.originCheckout();
-    const r = await as(s, "", "start", "7", "feat/7");
+    const r = await as(s, "", "start", "ABC-7", "feat/7");
     assert.equal(r.rc, 2);
-    assert.ok(!existsSync(join(s.locks, "item-7")), "took a lock nobody can prove alive");
+    assert.ok(!existsSync(join(s.locks, "item-ABC-7")), "took a lock nobody can prove alive");
   }));
 
 test("finish refuses until the work is pushed and reported", () =>
   inSandbox(async (s) => {
     world(s);
     s.originCheckout();
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     writeFileSync(join(s.work, "slots/1/change.txt"), "change\n");
     let r = await as(s, "sess-a", "finish", "pr-updated");
     assert.equal(r.rc, 1, "unpushed");
     assert.match(r.err, /push it to its branch first/);
     rmSync(join(s.work, "slots/1/change.txt"));
-    s.github.on(COMMENTS, [{ user: { login: "dev-bot" }, body: "another run, sess-b" }]);
+    s.jira.threads.set("ABC-7", [{ author: "dev-bot", text: "another run, sess-b", created: s.clock.ago(0) }]);
     r = await as(s, "sess-a", "finish", "pr-updated");
     assert.equal(r.rc, 1, "no comment from this run");
-    assert.match(r.err, /no comment from this run on #7/);
-    assert.ok(existsSync(join(s.locks, "item-7")), "gave the item back unreported");
-    s.write("work/items/7.md", `${s.read("work/items/7.md")}- babysat_out: yes\n`);
-    s.github.on(PULL, { state: "open", user: { login: "dev-bot" }, body: "Fixes #8\nhttps://p/a/x?s=sess-a" });
+    assert.match(r.err, /no comment from this run on ABC-7/);
+    assert.ok(existsSync(join(s.locks, "item-ABC-7")), "gave the item back unreported");
+    s.write("work/items/ABC-7.md", `${s.read("work/items/ABC-7.md")}- babysat_out: yes\n`);
+    s.github.on(PULL, { state: "open", user: { login: "dev-bot" }, body: "Fixes ABC-8\nhttps://p/a/x?s=sess-a" });
     r = await as(s, "sess-a", "finish", "pr-opened", "21");
     assert.equal(r.rc, 1, "the pull request names another issue");
-    assert.match(r.err, /does not say Fixes #7/);
-    s.github.on(ISSUE, { labels: [{ name: "agent/in-progress" }] });
+    assert.match(r.err, /does not say Fixes ABC-7/);
+    s.jira.tickets = [{ key: "ABC-7", title: "Ticket 7", labels: ["agent/in-progress"] }];
     r = await as(s, "sess-a", "finish", "blocked");
     assert.equal(r.rc, 1, "blocked, but still claimed and not failed");
-    assert.match(r.err, /still carries agent\/in-progress; #7 does not carry agent\/failed/);
-    s.github.on(ISSUE, { labels: [{ name: "agent/failed" }] });
-    s.github.on(COMMENTS, [{ user: { login: "dev-bot" }, body: "Blocked. sess-a" }]);
+    assert.match(r.err, /still carries agent\/in-progress; ABC-7 does not carry agent\/failed/);
+    s.jira.tickets = [{ key: "ABC-7", title: "Ticket 7", labels: ["agent/implement", "agent/failed"] }];
+    s.jira.threads.set("ABC-7", [{ author: "dev-bot", text: "Blocked. sess-a", created: s.clock.ago(0) }]);
     r = await as(s, "sess-a", "finish", "blocked");
     assert.equal(r.rc, 0, r.err);
   }));
 
-test("GitHub unreadable: the run closes, logged as unverified", () =>
+test("the tracker unreadable: the run closes, logged as unverified", () =>
   inSandbox(async (s) => {
     world(s);
     s.originCheckout();
-    await as(s, "sess-a", "start", "7", "feat/7");
-    s.github.on(COMMENTS, undefined);
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
+    s.jira.down = true;
     const r = await as(s, "sess-a", "finish", "pr-updated");
     assert.equal(r.rc, 0);
     assert.match(s.read("work/TICK.log"), /report=unverified/);
@@ -453,19 +455,19 @@ const PULL21 = {
   mergeable: true,
   head: { sha: "abc" },
   user: { login: "dev-bot" },
-  body: "Fixes #7 sess-a",
+  body: "Fixes ABC-7 sess-a",
 };
 
 test("a run keeps its pull request until it is done", () =>
   inSandbox(async (s) => {
     world(s);
     s.originCheckout();
-    await as(s, "sess-a", "start", "7", "feat/7");
-    s.github.on(PULL, { state: "open", user: { login: "dev-bot" }, body: "Fixes #7 sess-a" });
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
+    s.github.on(PULL, { state: "open", user: { login: "dev-bot" }, body: "Fixes ABC-7 sess-a" });
     const r = await as(s, "sess-a", "finish", "pr-opened", "21");
     assert.equal(r.rc, 1, "opening it is not the end");
     assert.match(r.err, /run-state\.sh" wait 21/);
-    assert.ok(existsSync(join(s.locks, "item-7")), "gave the item back");
+    assert.ok(existsSync(join(s.locks, "item-ABC-7")), "gave the item back");
   }));
 
 test("wait comes back with nothing yet while checks run, then with a review", () =>
@@ -473,12 +475,12 @@ test("wait comes back with nothing yet while checks run, then with a review", ()
     world(s);
     s.originCheckout();
     s.github.on(PULL, PULL21);
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     s.github.prViews = [view("OPEN", "REVIEW_REQUIRED", "MERGEABLE", RUNNING)];
     let r = await as(s, "sess-a", "wait", "21");
     assert.equal(r.rc, 3);
     assert.match(r.out, /nothing yet — checks running\. Call wait again/);
-    assert.match(s.field("items/7.md", "pr"), /21/);
+    assert.match(s.field("items/ABC-7.md", "pr"), /21/);
     s.clock.advance(1);
     const review = [{ author: { login: "guardian" }, state: "CHANGES_REQUESTED", submittedAt: iso(s.clock.now()) }];
     s.github.prViews = [
@@ -498,7 +500,7 @@ test("approved is a wait for the merge; merged is done, and then finish releases
     world(s);
     s.originCheckout();
     s.github.on(PULL, PULL21);
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     s.github.prViews = [view("OPEN", "APPROVED", "MERGEABLE", GREEN)];
     let r = await as(s, "sess-a", "wait", "21");
     assert.equal(r.rc, 3, "approved, green and mergeable still waits for a person");
@@ -516,7 +518,7 @@ test("a second approval is not a round; findings after approval are", () =>
     world(s);
     s.originCheckout();
     s.github.on(PULL, PULL21);
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     const late = [{ author: { login: "guardian" }, state: "APPROVED", submittedAt: s.clock.ago(-1) }];
     s.github.prViews = [view("OPEN", "APPROVED", "MERGEABLE", GREEN, late)];
     let r = await as(s, "sess-a", "wait", "21");
@@ -533,7 +535,7 @@ test("a failed check is something to do", () =>
     world(s);
     s.originCheckout();
     s.github.on(PULL, PULL21);
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     s.github.prViews = [
       view("OPEN", "REVIEW_REQUIRED", "MERGEABLE", [
         { name: "test", conclusion: "FAILURE", completedAt: s.clock.ago(-1) },
@@ -550,20 +552,20 @@ test("after babysit_max_hours, wait hands it on and finish lets it go", () =>
     s.originCheckout();
     s.github.on(PULL, PULL21);
     s.config("- babysit_max_hours: 1");
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     s.github.prViews = [view("OPEN", "REVIEW_REQUIRED", "MERGEABLE", GREEN)];
     await as(s, "sess-a", "wait", "21");
     s.write(
-      "work/items/7.md",
-      s.read("work/items/7.md").replace(/^- babysit_since: .*$/m, `- babysit_since: ${s.clock.ago(61)}`),
+      "work/items/ABC-7.md",
+      s.read("work/items/ABC-7.md").replace(/^- babysit_since: .*$/m, `- babysit_since: ${s.clock.ago(61)}`),
     );
     let r = await as(s, "sess-a", "wait", "21");
     assert.equal(r.rc, 4);
     assert.match(r.out, /babysat #21 for 1h/);
     r = await as(s, "sess-a", "finish", "pr-updated", "21");
     assert.equal(r.rc, 0, r.err);
-    await as(s, "sess-b", "start", "7");
-    assert.equal(s.field("items/7.md", "babysat_out"), "", "the next run babysits afresh");
+    await as(s, "sess-b", "start", "ABC-7");
+    assert.equal(s.field("items/ABC-7.md", "babysat_out"), "", "the next run babysits afresh");
   }));
 
 test("wait reads GraphQL only when the pull request changed", () =>
@@ -572,7 +574,7 @@ test("wait reads GraphQL only when the pull request changed", () =>
     s.originCheckout();
     s.github.on(PULL, PULL21);
     s.github.etag = '"e1"';
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     s.github.prViews = [view("OPEN", "REVIEW_REQUIRED", "MERGEABLE", RUNNING)];
     const r = await as(s, "sess-a", "wait", "21");
     assert.equal(r.rc, 3);
@@ -592,7 +594,7 @@ test("GraphQL refused, wait reads REST, and an approval there is never done", ()
         ],
       })
       .on(/\/reviews/, [{ user: { login: "maintainer" }, state: "APPROVED", submitted_at: "2020-01-01T00:00:00Z" }]);
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     let r = await as(s, "sess-a", "wait", "21");
     assert.equal(r.rc, 3, "not done");
     assert.match(r.out, /approved, green and mergeable: waiting to be merged/);
@@ -618,9 +620,9 @@ test("label_mine: pr-opened needs the label; a bot's login matches in any spelli
     s.setConfig("author", "dev-app[bot]");
     s.config("- label_mine: agent/mine");
     s.github.on(ISSUE, { labels: [] });
-    await as(s, "sess-a", "start", "7", "feat/7");
-    s.write("work/items/7.md", `${s.read("work/items/7.md")}- babysat_out: yes\n`);
-    s.github.on(PULL, { state: "open", user: { login: "Dev-App[bot]" }, labels: [], body: "Fixes #7 sess-a" });
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
+    s.write("work/items/ABC-7.md", `${s.read("work/items/ABC-7.md")}- babysat_out: yes\n`);
+    s.github.on(PULL, { state: "open", user: { login: "Dev-App[bot]" }, labels: [], body: "Fixes ABC-7 sess-a" });
     let r = await as(s, "sess-a", "finish", "pr-opened", "21");
     assert.equal(r.rc, 1, "unlabelled");
     assert.match(r.err, /does not carry agent\/mine/);
@@ -629,7 +631,7 @@ test("label_mine: pr-opened needs the label; a bot's login matches in any spelli
       state: "open",
       user: { login: "dev-app[bot]" },
       labels: [{ name: "agent/mine" }],
-      body: "Fixes #7 sess-a",
+      body: "Fixes ABC-7 sess-a",
     });
     r = await as(s, "sess-a", "finish", "pr-opened", "21");
     assert.equal(r.rc, 0, r.err);
@@ -641,33 +643,34 @@ test("start refuses another agent's work: its claim, its pull request, an unread
     s.originCheckout();
     s.setConfig("author", "dev-app[bot]");
     s.config("- label_mine: agent/mine");
-    s.github.on(ISSUE, { labels: [{ name: "agent/in-progress" }] });
-    let r = await as(s, "sess-a", "start", "7", "feat/7");
+    s.jira.tickets = [{ key: "ABC-7", title: "Ticket 7", labels: ["agent/in-progress"] }];
+    let r = await as(s, "sess-a", "start", "ABC-7", "feat/7");
     assert.equal(r.rc, 1, "claimed without agent/mine");
     assert.match(r.err, /another agent's claim/);
     assert.equal(s.slot(1), "", "no slot was touched");
-    assert.ok(!existsSync(join(s.locks, "item-7")), "the item stays free");
-    s.github.on(ISSUE, { labels: [] });
+    assert.ok(!existsSync(join(s.locks, "item-ABC-7")), "the item stays free");
+    s.jira.tickets = [{ key: "ABC-7", title: "Ticket 7", labels: ["agent/implement"] }];
     s.github.on(/^repos\/[^/]+\/[^/]+\/pulls\?/, [
-      { number: 99, user: { login: "dev-app[bot]" }, labels: [], body: "Fixes #7" },
+      { number: 99, user: { login: "dev-app[bot]" }, labels: [], body: "Fixes ABC-7" },
     ]);
-    r = await as(s, "sess-a", "start", "7", "feat/7");
+    r = await as(s, "sess-a", "start", "ABC-7", "feat/7");
     assert.equal(r.rc, 1, "named by a pull request without agent/mine");
     assert.match(r.err, /pull request #99, not ours/);
-    s.github.on(ISSUE, undefined);
-    r = await as(s, "sess-a", "start", "7", "feat/7");
+    s.jira.down = true;
+    r = await as(s, "sess-a", "start", "ABC-7", "feat/7");
     assert.equal(r.rc, 1, "unreadable is not ours");
+    s.jira.down = false;
     assert.match(r.err, /was not measured/);
     s.github.on(PULL, { number: 21, user: { login: "dev-app[bot]" }, labels: [] });
     r = await as(s, "sess-a", "start", "pr21", "feat/x");
     assert.equal(r.rc, 1, "a pull request item without agent/mine");
     s.github.on(/^repos\/[^/]+\/[^/]+\/pulls\?/, [
-      { number: 98, user: { login: "dev-app[bot]" }, labels: [{ name: "agent/mine" }], body: "Fixes #7" },
+      { number: 98, user: { login: "dev-app[bot]" }, labels: [{ name: "agent/mine" }], body: "Fixes ABC-7" },
     ]);
-    s.github.on(ISSUE, { labels: [{ name: "agent/in-progress" }, { name: "agent/mine" }] });
-    r = await as(s, "sess-a", "start", "7", "feat/7");
+    s.jira.tickets = [{ key: "ABC-7", title: "Ticket 7", labels: ["agent/in-progress", "agent/mine"] }];
+    r = await as(s, "sess-a", "start", "ABC-7", "feat/7");
     assert.equal(r.rc, 0, `our claim and our pull request: ${r.err}`);
-    s.github.on(ISSUE, { labels: [{ name: "agent/mine" }] });
+    s.jira.tickets = [{ key: "ABC-7", title: "Ticket 7", labels: ["agent/mine"] }];
     r = await as(s, "sess-a", "finish", "released");
     assert.equal(r.rc, 1, "releasing drops agent/mine too");
     assert.match(r.err, /still carries agent\/mine/);
@@ -693,7 +696,7 @@ test("also: another repository beside the slot, on its branch, only as repos_als
     kitsOrigin(s);
     let r = await as(s, "sess-a", "also", "beta/kits");
     assert.equal(r.rc, 1, "no slot yet");
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     r = await as(s, "sess-a", "also", "gamma/kits");
     assert.equal(r.rc, 1, "not allowed");
     assert.match(r.err, /neither `repo` nor named by `repos_also`/);
@@ -706,7 +709,7 @@ test("also: another repository beside the slot, on its branch, only as repos_als
     );
     assert.equal((await as(s, "sess-a", "also", "beta/kits")).rc, 0, "again is the same worktree");
     writeFileSync(join(s.work, "also/kits/1/change.txt"), "change\n");
-    s.write("work/items/7.md", `${s.read("work/items/7.md")}- babysat_out: yes\n`);
+    s.write("work/items/ABC-7.md", `${s.read("work/items/ABC-7.md")}- babysat_out: yes\n`);
     r = await as(s, "sess-a", "finish", "pr-updated");
     assert.equal(r.rc, 1, "unpushed there");
     assert.match(r.err, /also\/kits\/1 has uncommitted changes/);
@@ -720,17 +723,21 @@ test("several pull requests: Fixes on one, Part of on the others, and wait waits
   inSandbox(async (s) => {
     world(s);
     s.originCheckout();
-    await as(s, "sess-a", "start", "7", "feat/7");
-    s.write("work/items/7.md", `${s.read("work/items/7.md")}- babysat_out: yes\n`);
-    s.github.on(PULL, { state: "open", user: { login: "dev-bot" }, body: "Fixes #7 sess-a" });
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
+    writeFileSync(join(s.work, "slots/1/x.txt"), "x\n");
+    s.git(["-C", join(s.work, "slots/1"), "add", "x.txt"]);
+    s.git(["-C", join(s.work, "slots/1"), "commit", "-qm", "x"]);
+    s.git(["-C", join(s.work, "slots/1"), "push", "-q", "origin", "feat/7"]);
+    s.write("work/items/ABC-7.md", `${s.read("work/items/ABC-7.md")}- babysat_out: yes\n`);
+    s.github.on(PULL, { state: "open", user: { login: "dev-bot" }, body: "Fixes ABC-7 sess-a" });
     let r = await as(s, "sess-a", "finish", "pr-opened", "21", "beta/kits#30");
-    assert.equal(r.rc, 1, "a bare #7 elsewhere is that repository's");
-    assert.match(r.err, /pull request beta\/kits#30 does not say Fixes or Part of acme\/widgets#7/);
-    s.github.on(PULL, { state: "open", user: { login: "dev-bot" }, body: "Part of acme/widgets#7 sess-a" });
+    assert.equal(r.rc, 1, "beta/kits#30 says nothing about the ticket");
+    assert.match(r.err, /pull request beta\/kits#30 does not say Fixes ABC-7/);
+    // the other repository's pull request is a part of the same ticket
+    s.github.on(PULL, { state: "open", user: { login: "dev-bot" }, body: "Part of ABC-7 sess-a" });
     r = await as(s, "sess-a", "finish", "pr-opened", "21", "beta/kits#30");
-    assert.equal(r.rc, 1, "nothing closes the issue");
-    assert.match(r.err, /none of them says Fixes #7/);
-    s.write("work/items/7.md", s.read("work/items/7.md").replace(/^- babysat_out: .*\n/m, ""));
+    assert.equal(r.rc, 0, r.err);
+    s.write("work/items/ABC-7.md", s.read("work/items/ABC-7.md").replace(/^- babysat_out: .*\n/m, ""));
     s.github.on(PULL, PULL21);
     s.github.prViews = [
       view("OPEN", "APPROVED", "MERGEABLE", GREEN),
@@ -739,7 +746,7 @@ test("several pull requests: Fixes on one, Part of on the others, and wait waits
     r = await as(s, "sess-a", "wait", "21", "beta/kits#30");
     assert.equal(r.rc, 3, "one approved is not done");
     assert.match(r.out, /beta\/kits#30: checks running/);
-    assert.equal(s.field("items/7.md", "pr"), "21 beta/kits#30");
+    assert.equal(s.field("items/ABC-7.md", "pr"), "21 beta/kits#30");
     s.github.prViews = [view("MERGED", "APPROVED", "UNKNOWN", GREEN)];
     r = await as(s, "sess-a", "wait", "21", "beta/kits#30");
     assert.equal(r.rc, 0);
@@ -752,12 +759,12 @@ test("interactive: the operator holds the pull request, so opening it ends the r
     world(s);
     s.originCheckout();
     s.setConfig("mode", "interactive");
-    await as(s, "sess-a", "start", "7", "feat/7");
-    s.github.on(PULL, { state: "open", user: { login: "dev-bot" }, body: "Fixes #7 sess-a" });
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
+    s.github.on(PULL, { state: "open", user: { login: "dev-bot" }, body: "Fixes ABC-7 sess-a" });
     const r = await as(s, "sess-a", "finish", "pr-opened", "21");
     assert.equal(r.rc, 0, r.err);
-    assert.ok(!existsSync(join(s.locks, "item-7")), "kept the item");
-    assert.equal(s.field("items/7.md", "pr"), "21");
+    assert.ok(!existsSync(join(s.locks, "item-ABC-7")), "kept the item");
+    assert.equal(s.field("items/ABC-7.md", "pr"), "21");
   }));
 
 const COMMENTS21 = /^repos\/[^/]+\/[^/]+\/issues\/21\/comments/;
@@ -769,25 +776,30 @@ test("park frees the slot and the exclusive lock, keeps the item, and needs the 
     s.originCheckout();
     s.github.on(PULL, PULL21);
     s.github.prViews = [view("OPEN", "REVIEW_REQUIRED", "MERGEABLE", GREEN)];
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     await as(s, "sess-a", "lock");
+    writeFileSync(join(s.work, "slots/1/p.txt"), "p\n");
+    s.git(["-C", join(s.work, "slots/1"), "add", "p.txt"]);
+    s.git(["-C", join(s.work, "slots/1"), "commit", "-qm", "p"]);
+    s.git(["-C", join(s.work, "slots/1"), "push", "-q", "origin", "feat/7"]);
+    s.jira.threads.delete("ABC-7");
     s.github.on(COMMENTS, []);
     let r = await as(s, "sess-a", "park", "21");
     assert.equal(r.rc, 1, "no report yet");
     assert.match(r.err, /not reported yet/);
-    s.github.on(COMMENTS, [{ user: { login: "dev-bot" }, body: "Round 1 pushed. sess-a" }]);
+    s.jira.threads.set("ABC-7", [{ author: "dev-bot", text: "Round 1 pushed. sess-a", created: s.clock.ago(0) }]);
     r = await as(s, "sess-a", "park", "21");
     assert.equal(r.rc, 0, r.err);
-    assert.match(r.out, /parked #7 \(in-review\)/);
+    assert.match(r.out, /parked ABC-7 \(in-review\)/);
     assert.match(r.out, /wait --park/);
-    assert.deepEqual(locks(s).sort(), ["item-7"], "the item alone stays");
-    assert.equal(s.field("items/7.md", "state"), "in-review");
-    assert.equal(s.field("items/7.md", "session"), "sess-a");
-    assert.notEqual(s.read("locks/item-7/owner").match(/^- parked_at: /m), null);
-    assert.match(s.read("work/TICK.log"), /parked session=sess-a issue=7 slot=1 pr=21 .*state=in-review/);
+    assert.deepEqual(locks(s).sort(), ["item-ABC-7"], "the item alone stays");
+    assert.equal(s.field("items/ABC-7.md", "state"), "in-review");
+    assert.equal(s.field("items/ABC-7.md", "session"), "sess-a");
+    assert.notEqual(s.read("locks/item-ABC-7/owner").match(/^- parked_at: /m), null);
+    assert.match(s.read("work/TICK.log"), /parked session=sess-a issue=ABC-7 slot=1 pr=21 .*state=in-review/);
     // another run cannot take it, and every slot is free for other items
-    assert.equal((await as(s, "sess-b", "start", "7", "feat/7")).rc, 1);
-    assert.equal((await as(s, "sess-b", "start", "8", "feat/8")).rc, 0);
+    assert.equal((await as(s, "sess-b", "start", "ABC-7", "feat/7")).rc, 1);
+    assert.equal((await as(s, "sess-b", "start", "ABC-8", "feat/8")).rc, 0);
   }));
 
 test("park refuses unpushed work, and merged pull requests are released, not parked", () =>
@@ -795,7 +807,7 @@ test("park refuses unpushed work, and merged pull requests are released, not par
     world(s);
     s.originCheckout();
     s.github.on(PULL, PULL21);
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     writeFileSync(join(s.work, "slots", "1", "new.txt"), "x\n");
     let r = await as(s, "sess-a", "park", "21");
     assert.equal(r.rc, 1);
@@ -814,10 +826,10 @@ test("approved, it parks awaiting the merge", () =>
     s.originCheckout();
     s.github.on(PULL, PULL21);
     s.github.prViews = [view("OPEN", "APPROVED", "MERGEABLE", GREEN)];
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     const r = await as(s, "sess-a", "park", "21");
     assert.equal(r.rc, 0, r.err);
-    assert.equal(s.field("items/7.md", "state"), "awaiting-merge");
+    assert.equal(s.field("items/ABC-7.md", "state"), "awaiting-merge");
   }));
 
 test("the waiter wakes its session for a comment after approval, and for the merge", () =>
@@ -827,7 +839,7 @@ test("the waiter wakes its session for a comment after approval, and for the mer
     s.originCheckout();
     s.github.on(PULL, PULL21);
     s.github.prViews = [view("OPEN", "APPROVED", "MERGEABLE", GREEN)];
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     await as(s, "sess-a", "park", "21");
     const waiter = (env: Record<string, string> = {}) =>
       s.run(runState, ["wait", "--park"], {
@@ -840,7 +852,7 @@ test("the waiter wakes its session for a comment after approval, and for the mer
     let r = await waiter();
     assert.equal(r.rc, 3, "nothing came");
     assert.match(r.out, /Start the waiter again/);
-    assert.doesNotMatch(s.read("locks/item-7/owner"), /^- waiter: /m, "an exited waiter leaves no pid behind");
+    assert.doesNotMatch(s.read("locks/item-ABC-7/owner"), /^- waiter: /m, "an exited waiter leaves no pid behind");
     s.clock.advance(5);
     s.github.on(COMMENTS21, [
       { user: { login: "passer-by" }, author_association: "NONE", body: "+1", created_at: iso(s.clock.now()) },
@@ -853,14 +865,14 @@ test("the waiter wakes its session for a comment after approval, and for the mer
     ]);
     r = await waiter();
     assert.equal(r.rc, 0);
-    assert.match(r.out, /#7 needs this session — commented by alice, after approval: answer every comment/);
-    assert.match(r.out, /run-state\.sh" start 7/);
-    assert.match(s.read("locks/item-7/owner"), /^- woke: waiter$/m);
+    assert.match(r.out, /ABC-7 needs this session — commented by alice, after approval: answer every comment/);
+    assert.match(r.out, /run-state\.sh" start ABC-7/);
+    assert.match(s.read("locks/item-ABC-7/owner"), /^- woke: waiter$/m);
     // the session takes it back: logged as continued, by its waiter
-    r = await as(s, "sess-a", "start", "7");
+    r = await as(s, "sess-a", "start", "ABC-7");
     assert.equal(r.rc, 0, r.err);
-    assert.match(s.read("work/TICK.log"), /resumed session=sess-a issue=7 slot=1 pr=21 .*cause=waiter$/m);
-    assert.doesNotMatch(s.read("locks/item-7/owner"), /^- (parked_at|woke|waiter):/m, "the turn holds it again");
+    assert.match(s.read("work/TICK.log"), /resumed session=sess-a issue=ABC-7 slot=1 pr=21 .*cause=waiter$/m);
+    assert.doesNotMatch(s.read("locks/item-ABC-7/owner"), /^- (parked_at|woke|waiter):/m, "the turn holds it again");
     // parked again, the merge wakes it
     s.github.on(COMMENTS, [{ user: { login: "dev-bot" }, body: "Renamed. sess-a" }]);
     await as(s, "sess-a", "park", "21");
@@ -877,9 +889,9 @@ test("a second waiter steps aside, and a waiter whose session took its item back
     s.originCheckout();
     s.github.on(PULL, PULL21);
     s.github.prViews = [view("OPEN", "REVIEW_REQUIRED", "MERGEABLE", GREEN)];
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     await as(s, "sess-a", "park", "21");
-    s.write("locks/item-7/owner", `${s.read("locks/item-7/owner")}- waiter: 555\n- waiter_boot: boot-1\n`);
+    s.write("locks/item-ABC-7/owner", `${s.read("locks/item-ABC-7/owner")}- waiter: 555\n- waiter_boot: boot-1\n`);
     const r = await s.run(runState, ["wait", "--park"], {
       CLAUDE_CODE_SESSION_ID: "sess-a",
       SD_WAITER_PID: "777",
@@ -887,7 +899,7 @@ test("a second waiter steps aside, and a waiter whose session took its item back
     });
     assert.equal(r.rc, 5);
     assert.match(r.out, /already has a waiter \(pid 555\)/);
-    await as(s, "sess-a", "start", "7");
+    await as(s, "sess-a", "start", "ABC-7");
     const w = await s.run(runState, ["wait", "--park"], { CLAUDE_CODE_SESSION_ID: "sess-a", SD_WAITER_PID: "777" });
     assert.equal(w.rc, 1, "nothing parked any more");
   }));
@@ -898,19 +910,19 @@ test("with the tick on, park leaves the precheck watching: no waiter, and a rest
     s.originCheckout();
     s.github.on(PULL, PULL21);
     s.github.prViews = [view("OPEN", "REVIEW_REQUIRED", "MERGEABLE", GREEN)];
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     const r = await as(s, "sess-a", "park", "21");
     assert.equal(r.rc, 0, r.err);
     assert.match(r.out, /end the turn, with nothing left running: the precheck watches it/);
     assert.doesNotMatch(r.out, /wait --park/);
-    assert.match(s.read("locks/item-7/owner"), /^- watched: precheck$/m);
+    assert.match(s.read("locks/item-ABC-7/owner"), /^- watched: precheck$/m);
     assert.equal((await as(s, "sess-a", "may-stop")).rc, 0, "at rest with nothing running");
     s.runtime.running.delete("sess-a");
     s.clock.advance(6 * 3600);
     await as(s, "sess-b", "sweep");
-    assert.ok(existsSync(join(s.locks, "item-7")), "the precheck holds it: not abandoned");
+    assert.ok(existsSync(join(s.locks, "item-ABC-7")), "the precheck holds it: not abandoned");
     assert.equal(s.runtime.messages.length, 0, "nobody is asked to restart anything");
-    assert.equal((await as(s, "sess-b", "start", "7", "feat/7")).rc, 1, "no other run takes it");
+    assert.equal((await as(s, "sess-b", "start", "ABC-7", "feat/7")).rc, 1, "no other run takes it");
   }));
 
 test("an item parked with a waiter is handed to the precheck: its lost waiter, or wait --park", () =>
@@ -919,23 +931,23 @@ test("an item parked with a waiter is handed to the precheck: its lost waiter, o
     s.originCheckout();
     s.github.on(PULL, PULL21);
     s.github.prViews = [view("OPEN", "REVIEW_REQUIRED", "MERGEABLE", GREEN)];
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     await as(s, "sess-a", "park", "21");
     // as a version before this one parked it: a waiter and no watch
-    s.write("locks/item-7/owner", s.read("locks/item-7/owner").replace(/^- watched: .*\n/m, ""));
+    s.write("locks/item-ABC-7/owner", s.read("locks/item-ABC-7/owner").replace(/^- watched: .*\n/m, ""));
     s.runtime.running.delete("sess-a");
     await as(s, "sess-b", "sweep");
-    assert.ok(existsSync(join(s.locks, "item-7")), "its waiter lost to a restart: watched, not abandoned");
+    assert.ok(existsSync(join(s.locks, "item-ABC-7")), "its waiter lost to a restart: watched, not abandoned");
     assert.equal(s.runtime.messages.length, 0, "no message to start a waiter");
-    assert.match(s.read("locks/item-7/owner"), /^- watched: precheck$/m);
+    assert.match(s.read("locks/item-ABC-7/owner"), /^- watched: precheck$/m);
     // one that starts its waiter anyway hands it over at once
-    s.write("locks/item-7/owner", s.read("locks/item-7/owner").replace(/^- watched: .*\n/m, ""));
+    s.write("locks/item-ABC-7/owner", s.read("locks/item-ABC-7/owner").replace(/^- watched: .*\n/m, ""));
     s.runtime.running.add("sess-a");
     const r = await s.run(runState, ["wait", "--park"], { CLAUDE_CODE_SESSION_ID: "sess-a", SD_WAITER_PID: "777" });
     assert.equal(r.rc, 5);
     assert.match(r.out, /the precheck watches it/);
-    assert.match(s.read("locks/item-7/owner"), /^- watched: precheck$/m);
-    assert.doesNotMatch(s.read("locks/item-7/owner"), /^- waiter:/m);
+    assert.match(s.read("locks/item-ABC-7/owner"), /^- watched: precheck$/m);
+    assert.doesNotMatch(s.read("locks/item-ABC-7/owner"), /^- waiter:/m);
   }));
 
 test("woken by the precheck while every slot is busy, it stays parked and watched", () =>
@@ -944,21 +956,21 @@ test("woken by the precheck while every slot is busy, it stays parked and watche
     s.originCheckout();
     s.github.on(PULL, PULL21);
     s.github.prViews = [view("OPEN", "REVIEW_REQUIRED", "MERGEABLE", GREEN)];
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     await as(s, "sess-a", "park", "21");
-    s.write("locks/item-7/owner", `${s.read("locks/item-7/owner")}- messaged_at: ${s.clock.ago(1)}\n`);
+    s.write("locks/item-ABC-7/owner", `${s.read("locks/item-ABC-7/owner")}- messaged_at: ${s.clock.ago(1)}\n`);
     for (const [sess, n] of [
       ["sess-b", "8"],
       ["sess-c", "9"],
       ["sess-d", "10"],
     ] as const) {
       s.runtime.running.add(sess);
-      assert.equal((await as(s, sess, "start", n, `feat/${n}`)).rc, 0);
+      assert.equal((await as(s, sess, "start", `ABC-${n}`, `feat/${n}`)).rc, 0, `slot for ABC-${n}`);
     }
-    const r = await as(s, "sess-a", "start", "7");
+    const r = await as(s, "sess-a", "start", "ABC-7");
     assert.equal(r.rc, 1);
     assert.match(r.err, /the precheck wakes this session again once a slot is free/);
-    assert.doesNotMatch(s.read("locks/item-7/owner"), /^- messaged_at:/m, "watched again, not waiting out a grace");
+    assert.doesNotMatch(s.read("locks/item-ABC-7/owner"), /^- messaged_at:/m, "watched again, not waiting out a grace");
     assert.equal((await as(s, "sess-a", "may-stop")).rc, 0);
   }));
 
@@ -969,18 +981,18 @@ test("a booked wake-up holds a parked item across a restart, and resumes the sam
     s.originCheckout();
     s.github.on(PULL, PULL21);
     s.github.prViews = [view("OPEN", "REVIEW_REQUIRED", "MERGEABLE", GREEN)];
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     await as(s, "sess-a", "park", "21");
     s.runtime.running.delete("sess-a");
     assert.equal((await as(s, "sess-a", "booked", "garbage")).rc, 2);
     let r = await as(s, "sess-a", "booked", s.clock.ago(-120), "sched-1");
     assert.equal(r.rc, 0, r.err);
     await as(s, "sess-b", "sweep");
-    assert.ok(existsSync(join(s.locks, "item-7")), "the booking holds it: no waiter, the session not running");
+    assert.ok(existsSync(join(s.locks, "item-ABC-7")), "the booking holds it: no waiter, the session not running");
     s.clock.advance(121 * 60);
-    r = await as(s, "sess-a", "start", "7");
+    r = await as(s, "sess-a", "start", "ABC-7");
     assert.equal(r.rc, 0, r.err);
-    assert.match(s.read("work/TICK.log"), /resumed session=sess-a issue=7 .*cause=booking$/m);
+    assert.match(s.read("work/TICK.log"), /resumed session=sess-a issue=ABC-7 .*cause=booking$/m);
   }));
 
 test("a parked item with nothing left to wake it is handed on, and its next run says so", () =>
@@ -990,18 +1002,18 @@ test("a parked item with nothing left to wake it is handed on, and its next run 
     s.originCheckout();
     s.github.on(PULL, PULL21);
     s.github.prViews = [view("OPEN", "REVIEW_REQUIRED", "MERGEABLE", GREEN)];
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     await as(s, "sess-a", "park", "21");
     await as(s, "sess-a", "booked", s.clock.ago(-10));
     s.runtime.running.delete("sess-a");
     s.runtime.queues = false; // nor will a message bring it back
     s.clock.advance(41 * 60);
     await as(s, "sess-b", "sweep");
-    assert.ok(!existsSync(join(s.locks, "item-7")), "the booking is overdue past its grace, its waiter gone");
-    assert.match(s.read("work/TICK.log"), /abandoned session=sess-a issue=7 .*parked, its waiter gone/);
-    const r = await as(s, "sess-b", "start", "7");
+    assert.ok(!existsSync(join(s.locks, "item-ABC-7")), "the booking is overdue past its grace, its waiter gone");
+    assert.match(s.read("work/TICK.log"), /abandoned session=sess-a issue=ABC-7 .*parked, its waiter gone/);
+    const r = await as(s, "sess-b", "start", "ABC-7");
     assert.equal(r.rc, 0, r.err);
-    assert.match(s.read("work/TICK.log"), /resumed session=sess-b issue=7 .*cause=fresh prev=sess-a$/m);
+    assert.match(s.read("work/TICK.log"), /resumed session=sess-b issue=ABC-7 .*cause=fresh prev=sess-a$/m);
   }));
 
 test("a parked item whose waiter a restart killed asks its own session to start it again, once", () =>
@@ -1011,15 +1023,15 @@ test("a parked item whose waiter a restart killed asks its own session to start 
     s.originCheckout();
     s.github.on(PULL, PULL21);
     s.github.prViews = [view("OPEN", "REVIEW_REQUIRED", "MERGEABLE", GREEN)];
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     await as(s, "sess-a", "park", "21");
     s.runtime.running.delete("sess-a");
     await as(s, "sess-b", "sweep");
-    assert.ok(existsSync(join(s.locks, "item-7")), "held for its session while the message is on its way");
+    assert.ok(existsSync(join(s.locks, "item-ABC-7")), "held for its session while the message is on its way");
     assert.equal(s.runtime.messages.length, 1);
     assert.equal(s.runtime.messages[0]?.id, "sess-a");
     assert.match(s.runtime.messages[0]?.text ?? "", /run-state\.sh" wait --park .* looks at #21/);
-    assert.match(s.read("work/TICK.log"), /messaged session=sess-a issue=7 slot=- pr=21 /);
+    assert.match(s.read("work/TICK.log"), /messaged session=sess-a issue=ABC-7 slot=- pr=21 /);
     await as(s, "sess-b", "sweep");
     assert.equal(s.runtime.messages.length, 1, "asked once");
     // the message starts a turn there: it may not end before its waiter runs
@@ -1032,7 +1044,7 @@ test("a parked item whose waiter a restart killed asks its own session to start 
       SD_WAITER_PID: "777",
     });
     assert.equal(r.rc, 3, r.err);
-    assert.doesNotMatch(s.read("locks/item-7/owner"), /^- messaged_at:/m, "a waiter that ran clears it");
+    assert.doesNotMatch(s.read("locks/item-ABC-7/owner"), /^- messaged_at:/m, "a waiter that ran clears it");
   }));
 
 test("a session messaged that starts no waiter in time is handed on to a fresh run", () =>
@@ -1042,16 +1054,16 @@ test("a session messaged that starts no waiter in time is handed on to a fresh r
     s.originCheckout();
     s.github.on(PULL, PULL21);
     s.github.prViews = [view("OPEN", "REVIEW_REQUIRED", "MERGEABLE", GREEN)];
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     await as(s, "sess-a", "park", "21");
     s.runtime.running.delete("sess-a");
     await as(s, "sess-b", "sweep");
     s.clock.advance(16 * 60);
     await as(s, "sess-b", "sweep");
-    assert.ok(!existsSync(join(s.locks, "item-7")), "its grace is over");
-    assert.match(s.read("work/TICK.log"), /abandoned session=sess-a issue=7 .*parked, its waiter gone/);
-    assert.equal((await as(s, "sess-b", "start", "7")).rc, 0);
-    assert.match(s.read("work/TICK.log"), /resumed session=sess-b issue=7 .*cause=fresh prev=sess-a$/m);
+    assert.ok(!existsSync(join(s.locks, "item-ABC-7")), "its grace is over");
+    assert.match(s.read("work/TICK.log"), /abandoned session=sess-a issue=ABC-7 .*parked, its waiter gone/);
+    assert.equal((await as(s, "sess-b", "start", "ABC-7")).rc, 0);
+    assert.match(s.read("work/TICK.log"), /resumed session=sess-b issue=ABC-7 .*cause=fresh prev=sess-a$/m);
   }));
 
 test("a message the platform does not queue, or a person's session, hands the item on at once", () =>
@@ -1061,16 +1073,16 @@ test("a message the platform does not queue, or a person's session, hands the it
     s.originCheckout();
     s.github.on(PULL, PULL21);
     s.github.prViews = [view("OPEN", "REVIEW_REQUIRED", "MERGEABLE", GREEN)];
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     await as(s, "sess-a", "park", "21");
     s.runtime.running.delete("sess-a");
     s.runtime.queues = false;
     await as(s, "sess-b", "sweep");
-    assert.ok(!existsSync(join(s.locks, "item-7")));
+    assert.ok(!existsSync(join(s.locks, "item-ABC-7")));
     assert.doesNotMatch(s.read("work/TICK.log"), / messaged /);
     s.runtime.queues = true;
     s.runtime.chats.add("sess-c");
-    let r = await as(s, "sess-c", "start", "8", "feat/8");
+    let r = await as(s, "sess-c", "start", "ABC-8", "feat/8");
     assert.equal(r.rc, 0, r.err);
     r = await as(s, "sess-c", "park", "21");
     assert.equal(r.rc, 0, r.err);
@@ -1078,7 +1090,7 @@ test("a message the platform does not queue, or a person's session, hands the it
     s.clock.advance(ATTENDED_MIN * 60);
     await as(s, "sess-b", "sweep");
     assert.equal(s.runtime.messages.length, 1, "only the refused one: a chat is never messaged");
-    assert.ok(!existsSync(join(s.locks, "item-8")));
+    assert.ok(!existsSync(join(s.locks, "item-ABC-8")));
   }));
 
 test("a parked item woken while every slot is busy stays parked, not freed", () =>
@@ -1088,23 +1100,23 @@ test("a parked item woken while every slot is busy stays parked, not freed", () 
     s.originCheckout();
     s.github.on(PULL, PULL21);
     s.github.prViews = [view("OPEN", "REVIEW_REQUIRED", "MERGEABLE", GREEN)];
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     await as(s, "sess-a", "park", "21");
-    s.write("locks/item-7/owner", `${s.read("locks/item-7/owner")}- waiter: 99\n- waiter_boot: boot-1\n`);
+    s.write("locks/item-ABC-7/owner", `${s.read("locks/item-ABC-7/owner")}- waiter: 99\n- waiter_boot: boot-1\n`);
     for (const [sess, n] of [
       ["sess-b", "8"],
       ["sess-c", "9"],
       ["sess-d", "10"],
     ] as const) {
       s.runtime.running.add(sess);
-      assert.equal((await as(s, sess, "start", n, `feat/${n}`)).rc, 0);
+      assert.equal((await as(s, sess, "start", `ABC-${n}`, `feat/${n}`)).rc, 0, `slot for ABC-${n}`);
     }
-    const r = await s.run(runState, ["start", "7"], { CLAUDE_CODE_SESSION_ID: "sess-a", SD_LIVE_PIDS: "99" });
+    const r = await s.run(runState, ["start", "ABC-7"], { CLAUDE_CODE_SESSION_ID: "sess-a", SD_LIVE_PIDS: "99" });
     assert.equal(r.rc, 1);
     assert.match(r.err, /#7 stays parked/);
-    assert.match(s.read("locks/item-7/owner"), /^- parked_at: /m, "still parked");
+    assert.match(s.read("locks/item-ABC-7/owner"), /^- parked_at: /m, "still parked");
     s.runtime.running.add("sess-e");
-    assert.equal((await as(s, "sess-e", "start", "7", "feat/7")).rc, 1, "no other run takes it");
+    assert.equal((await as(s, "sess-e", "start", "ABC-7", "feat/7")).rc, 1, "no other run takes it");
   }));
 
 test("a parked item whose pull request merged is released with every slot busy", () =>
@@ -1113,7 +1125,7 @@ test("a parked item whose pull request merged is released with every slot busy",
     s.originCheckout();
     s.github.on(PULL, PULL21);
     s.github.prViews = [view("OPEN", "REVIEW_REQUIRED", "MERGEABLE", GREEN)];
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     await as(s, "sess-a", "park", "21");
     for (const [sess, n] of [
       ["sess-b", "8"],
@@ -1121,18 +1133,18 @@ test("a parked item whose pull request merged is released with every slot busy",
       ["sess-d", "10"],
     ] as const) {
       s.runtime.running.add(sess);
-      assert.equal((await as(s, sess, "start", n, `feat/${n}`)).rc, 0);
+      assert.equal((await as(s, sess, "start", `ABC-${n}`, `feat/${n}`)).rc, 0, `slot for ABC-${n}`);
     }
     s.github.prViews = [view("MERGED", "APPROVED", "UNKNOWN", GREEN)];
-    let r = await as(s, "sess-a", "start", "7");
+    let r = await as(s, "sess-a", "start", "ABC-7");
     assert.equal(r.rc, 0, r.err);
     assert.match(r.out, /no slot needed/);
-    assert.doesNotMatch(s.read("locks/item-7/owner"), /^- (slot|parked_at): /m, "back from parked, on no slot");
+    assert.doesNotMatch(s.read("locks/item-ABC-7/owner"), /^- (slot|parked_at): /m, "back from parked, on no slot");
     r = await as(s, "sess-a", "finish", "released", "21");
     assert.equal(r.rc, 0, r.err);
-    assert.ok(!existsSync(join(s.locks, "item-7")));
-    assert.equal(s.field("items/7.md", "state"), "released");
-    assert.match(s.read("work/TICK.log"), /resumed session=sess-a issue=7 slot=- .*cause=released/);
+    assert.ok(!existsSync(join(s.locks, "item-ABC-7")));
+    assert.equal(s.field("items/ABC-7.md", "state"), "released");
+    assert.match(s.read("work/TICK.log"), /resumed session=sess-a issue=ABC-7 slot=- .*cause=released/);
     assert.deepEqual(
       locks(s)
         .filter((l) => l.startsWith("slot-"))
@@ -1148,7 +1160,7 @@ test("an item whose recorded pull request merged, with more work pushed on its b
     s.originCheckout();
     s.github.on(PULL, PULL21);
     s.github.prViews = [view("OPEN", "REVIEW_REQUIRED", "MERGEABLE", GREEN)];
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     await as(s, "sess-a", "park", "21");
     s.github.prViews = [view("MERGED", "APPROVED", "UNKNOWN", GREEN)];
     const part2 = join(s.home, "part2");
@@ -1158,7 +1170,7 @@ test("an item whose recorded pull request merged, with more work pushed on its b
     s.git(["add", "-A"], part2);
     s.git(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "part 2"], part2);
     s.git(["push", "-q", "origin", "feat/7-part2"], part2);
-    const r = await as(s, "sess-a", "start", "7", "feat/7-part2");
+    const r = await as(s, "sess-a", "start", "ABC-7", "feat/7-part2");
     assert.equal(r.rc, 0, r.err);
     assert.doesNotMatch(r.out, /no slot needed/);
     assert.equal(s.slot(1), "feat/7-part2", "the slot is on the branch with the work");
@@ -1170,10 +1182,10 @@ test("an item whose recorded pull request merged, on a branch with nothing new, 
     s.originCheckout();
     s.github.on(PULL, PULL21);
     s.github.prViews = [view("OPEN", "REVIEW_REQUIRED", "MERGEABLE", GREEN)];
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     await as(s, "sess-a", "park", "21");
     s.github.prViews = [view("MERGED", "APPROVED", "UNKNOWN", GREEN)];
-    const r = await as(s, "sess-a", "start", "7");
+    const r = await as(s, "sess-a", "start", "ABC-7");
     assert.equal(r.rc, 0, r.err);
     assert.match(r.out, /no slot needed/);
   }));
@@ -1183,7 +1195,7 @@ test("wait refuses while the exclusive lock is held", () =>
     world(s);
     s.originCheckout();
     s.github.on(PULL, PULL21);
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     await as(s, "sess-a", "lock");
     const r = await as(s, "sess-a", "wait", "21");
     assert.equal(r.rc, 1);
@@ -1198,14 +1210,14 @@ test("may-stop: a held run may not; at rest it may", () =>
     s.github.on(PULL, PULL21);
     s.github.prViews = [view("OPEN", "REVIEW_REQUIRED", "MERGEABLE", GREEN)];
     assert.equal((await as(s, "sess-a", "may-stop")).rc, 0, "nothing held");
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     let r = await as(s, "sess-a", "may-stop");
     assert.equal(r.rc, 1);
-    assert.match(r.err, /this run still holds #7/);
+    assert.match(r.err, /this run still holds ABC-7/);
     await as(s, "sess-a", "park", "21");
     r = await as(s, "sess-a", "may-stop");
     assert.equal(r.rc, 1, "parked with nothing to wake it");
-    s.write("locks/item-7/owner", `${s.read("locks/item-7/owner")}- waiter: 99\n- waiter_boot: boot-1\n`);
+    s.write("locks/item-ABC-7/owner", `${s.read("locks/item-ABC-7/owner")}- waiter: 99\n- waiter_boot: boot-1\n`);
     r = await s.run(runState, ["may-stop"], { CLAUDE_CODE_SESSION_ID: "sess-a", SD_LIVE_PIDS: "99" });
     assert.equal(r.rc, 0, "its waiter runs");
     r = await s.run(runState, ["may-stop"], {
@@ -1231,7 +1243,7 @@ test("a change on verify_required_paths parks only once its check passed on its 
     );
     s.github.on(PULL, PULL21);
     s.github.prViews = [view("OPEN", "REVIEW_REQUIRED", "MERGEABLE", GREEN)];
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     const slot = join(s.work, "slots", "1");
     mkdirSync(join(slot, "ui"));
     writeFileSync(join(slot, "ui", "page.tsx"), "x\n");
@@ -1248,11 +1260,11 @@ test("a change on verify_required_paths parks only once its check passed on its 
     assert.equal(r.rc, 0, r.err);
     assert.match(
       r.err,
-      /notify: post 🚨 that verify_exclusive did not run on #7 — no \/dev\/kvm — to slack_channel C0123ABCD/,
+      /notify: post 🚨 that verify_exclusive did not run on ABC-7 — no \/dev\/kvm — to slack_channel C0123ABCD/,
     );
     assert.match(
       s.read("work/TICK.log"),
-      /checked session=sess-a issue=7 .*check=verify_exclusive result=skipped commit=\S+ cause="no \/dev\/kvm"/,
+      /checked session=sess-a issue=ABC-7 .*check=verify_exclusive result=skipped commit=\S+ cause="no \/dev\/kvm"/,
     );
     r = await as(s, "sess-a", "park", "21");
     assert.equal(r.rc, 1);
@@ -1264,7 +1276,7 @@ test("a change on verify_required_paths parks only once its check passed on its 
     r = await as(s, "sess-a", "park", "21");
     assert.equal(r.rc, 0, r.err);
     // a new commit needs the check again
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     writeFileSync(join(slot, "ui", "page.tsx"), "y\n");
     s.git(["commit", "-qam", "again"], slot);
     s.git(["push", "-q", "origin", "feat/7"], slot);
@@ -1282,7 +1294,7 @@ test("a change off verify_required_paths parks without the check, and a cause se
     );
     s.github.on(PULL, PULL21);
     s.github.prViews = [view("OPEN", "REVIEW_REQUIRED", "MERGEABLE", GREEN)];
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     const slot = join(s.work, "slots", "1");
     writeFileSync(join(slot, "lib.ts"), "x\n");
     s.git(["add", "-A"], slot);
@@ -1301,15 +1313,15 @@ test("start passes a closed slot by, and a closed slot's own run keeps it", () =
     world(s);
     s.originCheckout();
     s.config("- slots: 3\n- slots_closed: 1 3");
-    let r = await as(s, "sess-a", "start", "7", "feat/7");
+    let r = await as(s, "sess-a", "start", "ABC-7", "feat/7");
     assert.equal(r.rc, 0, r.err);
     assert.match(r.out, /slot 2: /, "the one open slot");
-    r = await as(s, "sess-b", "start", "8", "feat/8");
+    r = await as(s, "sess-b", "start", "ABC-8", "feat/8");
     assert.equal(r.rc, 1);
     assert.match(r.err, /all 1 open slots of 3 are in use/);
     // closing the slot a run holds lets it finish there
     s.setConfig("slots_closed", "1 2 3");
-    r = await as(s, "sess-a", "start", "7", "feat/7");
+    r = await as(s, "sess-a", "start", "ABC-7", "feat/7");
     assert.equal(r.rc, 0, "a second start reuses its own slot");
     assert.match(r.out, /slot 2: /);
   }));
@@ -1326,7 +1338,7 @@ const linked = (n: number, issue: number, extra: Record<string, unknown> = {}) =
   number: n,
   draft: false,
   labels: [],
-  body: `Fixes #${issue}\nEnvironment: https://x\n<!-- environment: issue-${issue} -->`,
+  body: `Fixes ABC-${issue}\nEnvironment: https://x\n<!-- environment: issue-abc-${issue} -->`,
   ...extra,
 });
 
@@ -1335,14 +1347,14 @@ test("room: the issue's own is reused, and a free place makes one", () =>
     world(s);
     s.originCheckout();
     s.config("- verify_environment: make e2e ENV={environment}");
-    await as(s, "sess-a", "start", "7", "feat/7");
-    s.runtime.envs = [ENV("issue-7")];
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
+    s.runtime.envs = [ENV("issue-abc-7")];
     let r = await as(s, "sess-a", "room");
     assert.equal(r.rc, 0, r.err);
-    assert.match(r.out, /issue-7 is there/);
-    s.runtime.envs = [ENV("issue-3")];
+    assert.match(r.out, /issue-abc-7 is there/);
+    s.runtime.envs = [ENV("issue-abc-3")];
     r = await as(s, "sess-a", "room");
-    assert.match(r.out, /1 of 5 held — create issue-7/);
+    assert.match(r.out, /1 of 5 held — create issue-abc-7/);
     assert.equal(s.github.count(/search\/issues/), 0, "no GitHub read under the limit");
   }));
 
@@ -1351,8 +1363,8 @@ test("room at the limit takes back the cheapest: unlinked, then an idle draft, t
     world(s);
     s.originCheckout();
     s.config("- verify_environment: make e2e ENV={environment}\n- environments_max: 3\n- label_ui_review: qa:design");
-    await as(s, "sess-a", "start", "7", "feat/7");
-    s.runtime.envs = [ENV("issue-1", "2026-01-03T00:00:00Z"), ENV("issue-2", "2026-01-01T00:00:00Z"), ENV("issue-3")];
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
+    s.runtime.envs = [ENV("issue-abc-1", "2026-01-03T00:00:00Z"), ENV("issue-abc-2", "2026-01-01T00:00:00Z"), ENV("issue-abc-3")];
     // 1: approved, UI review · 2: approved, none · 3: a draft no run holds
     s.github.on(OPEN, {
       items: [linked(11, 1, { labels: [{ name: "qa:design" }] }), linked(12, 2), linked(13, 3, { draft: true })],
@@ -1360,16 +1372,16 @@ test("room at the limit takes back the cheapest: unlinked, then an idle draft, t
     s.github.prViews = [{ reviewDecision: "APPROVED" }];
     let r = await as(s, "sess-a", "room");
     assert.equal(r.rc, 0, r.err);
-    assert.match(r.out, /delete_environment issue-3 \(#13 is a draft no run is working on\), say so on #13/);
+    assert.match(r.out, /delete_environment issue-abc-3 \(#13 is a draft no run is working on\), say so on #13/);
     s.github.on(OPEN, {
       items: [linked(11, 1, { labels: [{ name: "qa:design" }] }), linked(12, 2)],
     });
     r = await as(s, "sess-a", "room");
-    assert.match(r.out, /delete_environment issue-3 \(no open pull request links it\)/);
-    s.runtime.envs = [ENV("issue-1"), ENV("issue-2")];
+    assert.match(r.out, /delete_environment issue-abc-3 \(no open pull request links it\)/);
+    s.runtime.envs = [ENV("issue-abc-1"), ENV("issue-abc-2")];
     s.setConfig("environments_max", "2");
     r = await as(s, "sess-a", "room");
-    assert.match(r.out, /delete_environment issue-2 \(#12 is approved and needs no review in it\)/);
+    assert.match(r.out, /delete_environment issue-abc-2 \(#12 is approved and needs no review in it\)/);
   }));
 
 test("room for a demo alone never waits: the pull request goes without one this round", () =>
@@ -1377,17 +1389,17 @@ test("room for a demo alone never waits: the pull request goes without one this 
     world(s);
     s.originCheckout();
     s.config("- demo_environment: make demo ENV={environment}\n- environments_max: 1");
-    await as(s, "sess-a", "start", "7", "feat/7");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
     s.runtime.envs = [];
     let r = await as(s, "sess-a", "room");
-    assert.match(r.out, /0 of 1 held — create issue-7/);
-    s.runtime.envs = [ENV("issue-1")];
+    assert.match(r.out, /0 of 1 held — create issue-abc-7/);
+    s.runtime.envs = [ENV("issue-abc-1")];
     s.github.on(OPEN, { items: [linked(11, 1)] });
     s.github.prViews = [{ reviewDecision: "REVIEW_REQUIRED" }];
     r = await as(s, "sess-a", "room");
     assert.equal(r.rc, 1);
     assert.match(r.err, /No demo this round/);
-    assert.notEqual(s.field("items/7.md", "state"), "waiting-env");
+    assert.notEqual(s.field("items/ABC-7.md", "state"), "waiting-env");
   }));
 
 test("room with nothing to take back waits, and says once a day which pull requests a person can move", () =>
@@ -1397,9 +1409,9 @@ test("room with nothing to take back waits, and says once a day which pull reque
     s.config(
       "- verify_environment: make e2e ENV={environment}\n- environments_max: 2\n- label_ui_review: qa:design\n- slack_channel: C0123ABCD",
     );
-    s.lock("item-2", { session: "sess-b", item: "2", since: s.clock.ago(30), parked_at: s.clock.ago(20) });
-    await as(s, "sess-a", "start", "7", "feat/7");
-    s.runtime.envs = [ENV("issue-1"), ENV("issue-2")];
+    s.lock("item-ABC-2", { session: "sess-b", item: "ABC-2", since: s.clock.ago(30), parked_at: s.clock.ago(20) });
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
+    s.runtime.envs = [ENV("issue-abc-1"), ENV("issue-abc-2")];
     s.github.on(OPEN, { items: [linked(11, 1), linked(12, 2, { draft: true })] });
     s.github.prViews = [{ reviewDecision: "REVIEW_REQUIRED" }];
     let r = await as(s, "sess-a", "room");
@@ -1407,7 +1419,7 @@ test("room with nothing to take back waits, and says once a day which pull reque
     assert.match(r.err, /#11: review it/);
     assert.match(r.err, /#12: a draft a run is working on/, "a parked run's draft is not taken");
     assert.match(r.err, /notify: post 🧱 that #7 waits for an Environment.*slack_channel C0123ABCD/);
-    assert.equal(s.field("items/7.md", "state"), "waiting-env");
+    assert.equal(s.field("items/ABC-7.md", "state"), "waiting-env");
     r = await as(s, "sess-a", "room");
     assert.doesNotMatch(r.err, /notify:/, "the same wall, said once a day");
     s.github.on(OPEN, { items: [linked(11, 1), linked(14, 2, { draft: true })] });
@@ -1420,16 +1432,16 @@ test("with prune set and the disk low, start prunes the checkout and the free sl
     world(s);
     s.originCheckout();
     s.config("- prune: touch .pruned");
-    await as(s, "sess-a", "start", "7", "feat/7");
-    await as(s, "sess-b", "start", "8", "feat/8");
+    await as(s, "sess-a", "start", "ABC-7", "feat/7");
+    await as(s, "sess-b", "start", "ABC-8", "feat/8");
     await as(s, "sess-b", "finish", "nothing");
     // room enough: nothing is touched
-    let r = await s.run(runState, ["start", "9", "feat/9"], { CLAUDE_CODE_SESSION_ID: "sess-c", SD_FREE_GB: "50" });
+    let r = await s.run(runState, ["start", "ABC-9", "feat/9"], { CLAUDE_CODE_SESSION_ID: "sess-c", SD_FREE_GB: "50" });
     assert.equal(r.rc, 0, r.err);
     assert.ok(!existsSync(join(s.work, "slots", "2", ".pruned")));
     await as(s, "sess-c", "finish", "nothing");
     // low: the checkout and free slot 2 are pruned; held slot 1 and the run's own slot are kept
-    r = await s.run(runState, ["start", "9", "feat/9"], { CLAUDE_CODE_SESSION_ID: "sess-c", SD_FREE_GB: "5" });
+    r = await s.run(runState, ["start", "ABC-9", "feat/9"], { CLAUDE_CODE_SESSION_ID: "sess-c", SD_FREE_GB: "5" });
     assert.equal(r.rc, 0, r.err);
     assert.match(r.err, /5 GiB free, under 20/);
     const mine = /slot (\d+):/.exec(r.out)?.[1] ?? "";

@@ -184,10 +184,10 @@ test("the queue is what the precheck would offer; set-aside issues are ours only
 
 test("the resume counts and the log come from TICK.log", () => {
   const log = [
-    "2026-09-20T10:00:00Z resumed session=a issue=7 slot=1 pr=21 minutes=0 cause=waiter",
-    "2026-09-23T10:00:00Z resumed session=a issue=7 slot=1 pr=21 minutes=0 cause=operator",
-    "2026-09-24T10:00:00Z resumed session=b issue=7 slot=2 pr=21 minutes=0 cause=fresh prev=a",
-    '2026-09-24T10:05:00Z abandoned session=c issue=8 slot=- pr=- minutes=4 reason="parked, its waiter gone"',
+    "2026-09-20T10:00:00Z resumed session=a issue=ABC-7 slot=1 pr=21 minutes=0 cause=waiter",
+    "2026-09-23T10:00:00Z resumed session=a issue=ABC-7 slot=1 pr=21 minutes=0 cause=operator",
+    "2026-09-24T10:00:00Z resumed session=b issue=ABC-7 slot=2 pr=21 minutes=0 cause=fresh prev=a",
+    '2026-09-24T10:05:00Z abandoned session=c issue=ABC-8 slot=- pr=- minutes=4 reason="parked, its waiter gone"',
   ].join("\n");
   assert.deepEqual(resumeCounts(log, "2026-09-21T00:00:00Z"), {
     total: 2,
@@ -240,7 +240,7 @@ test("sweep goes through run-state, and frees only what the runtime proves gone"
     assert.ok(!existsSync(join(s.locks, "slot-2")));
     assert.match(
       s.read("work/TICK.log"),
-      /abandoned session=sess-gone issue=8/,
+      /abandoned session=sess-gone issue=ABC-8/,
       "logged by run-state, as the precheck's sweep is",
     );
   }));

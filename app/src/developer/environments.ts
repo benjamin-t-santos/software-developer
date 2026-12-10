@@ -136,7 +136,7 @@ export async function room(
 ): Promise<Room> {
   const envs = await kit.deps.runtime.environments();
   if (envs === undefined) return { kind: "unread", why: "the platform did not list Environments" };
-  if (envs.some((e) => e.name === `issue-${item}`)) return { kind: "has" };
+  if (envs.some((e) => e.name === `issue-${item.toLowerCase()}`)) return { kind: "has" };
   // every Environment counts against the limit, an issue's or not
   if (envs.length < kit.environmentsMax) return { kind: "free", count: envs.length };
   const prs = await openPulls(kit);

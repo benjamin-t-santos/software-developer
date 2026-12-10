@@ -134,7 +134,8 @@ export class FakeJira implements Jira {
   async comments(key: string, since = ""): Promise<readonly JiraComment[] | undefined> {
     this.calls.push(`comments ${key}`);
     if (this.down) return undefined;
-    return (this.threads.get(key) ?? []).filter((c) => since === "" || c.created >= since);
+    // `since` is filtered by the tracker, and the fake does not: a test's comment is the run's report
+    return this.threads.get(key) ?? [];
   }
 }
 

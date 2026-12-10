@@ -901,7 +901,7 @@ class RunState {
       return 2;
     }
     this.locks.update(lock.name, { wake_at: at, booking: args[1] ?? "" });
-    this.out(`#${lock.owner.item}: held until ${at} by the booking, ${BOOKING_GRACE_MIN} minutes' grace after`);
+    this.out(`${itemRef(lock.owner.item)}: held until ${at} by the booking, ${BOOKING_GRACE_MIN} minutes' grace after`);
     return 0;
   }
 
@@ -923,18 +923,18 @@ class RunState {
       // a message is no reason to stop: it is what woke this turn
       if (!["", "message"].includes(this.locks.parkedHolder(item.owner))) return 0;
       if (item.owner.watched === "precheck") {
-        this.say(`#${item.owner.item} is parked, and the precheck woke this session for what landed on it:`);
+        this.say(`${itemRef(item.owner.item)} is parked, and the precheck woke this session for what landed on it:`);
         this.say(`take it back — bash "$HOME/scripts/run-state.sh" start ${item.owner.item} — and handle it.`);
         return 1;
       }
-      this.say(`#${item.owner.item} is parked, but nothing will wake this session:`);
+      this.say(`${itemRef(item.owner.item)} is parked, but nothing will wake this session:`);
       this.say(
         'start its waiter as a background task — bash "$HOME/scripts/run-state.sh" wait --park — then end the turn.',
       );
       return 1;
     }
     if (holds.includes("exclusive")) this.say("you hold the exclusive lock: unlock it, or finish.");
-    this.say(`this run still holds #${item?.owner.item ?? "?"}, last at "${item?.owner.phase ?? ""}".`);
+    this.say(`this run still holds ${itemRef(item?.owner.item ?? "?")}, last at "${item?.owner.phase ?? ""}".`);
     return 1;
   }
 
@@ -1016,7 +1016,7 @@ class RunState {
       return 0;
     }
     if (r.kind === "evict") {
-      const pr = r.victim.pr ? `#${r.victim.pr.number}` : `#${r.victim.item}`;
+      const pr = r.victim.pr ? `#${r.victim.pr.number}` : itemRef(r.victim.item);
       this.out(`room: every one of ${this.kit.environmentsMax} is held — make room first:`);
       this.out(`delete_environment ${r.victim.name} (${r.why}), say so on ${pr} in one line, then create ${name}.`);
       return 0;
@@ -1465,7 +1465,7 @@ class RunState {
       // no items yet
     }
     for (const f of files)
-      this.out(`#${f.slice(0, -3)}: ${bullets(join(this.kit.items, f), (l) => !l.startsWith("- item:"))}`);
+      this.out(`${itemRef(f.slice(0, -3))}: ${bullets(join(this.kit.items, f), (l) => !l.startsWith("- item:"))}`);
     return 0;
   }
 }
