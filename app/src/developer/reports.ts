@@ -19,10 +19,11 @@ export type Ownership =
   | { readonly kind: "unread" };
 
 /**
- * Whether an item is this agent's to work on, read off GitHub. Agents that
- * share the login share the claimed label too: with `label_mine` set, a claim
- * is ours only when it carries that beside it, and an issue an open pull
- * request names is ours only when that pull request is.
+ * Whether an item is this agent's to work on: a ticket read off Jira, a pull
+ * request off GitHub. Agents that share the token share the claimed label too:
+ * with `label_mine` set, a claim is ours only when it carries that beside it,
+ * and a ticket an open pull request names is ours only when that pull request
+ * is.
  */
 export async function ours(kit: Kit, item: string): Promise<Ownership> {
   const gh = kit.deps.github;
@@ -42,15 +43,17 @@ export async function ours(kit: Kit, item: string): Promise<Ownership> {
     if (mine && !labelsOf(p).includes(mine)) return another(`pull request #${String(p.number)} does not carry ${mine}`);
     return { kind: "ours" };
   }
-  const issue = await gh.get(kit.host, `repos/${kit.slug}/issues/${item}`);
-  if (issue === undefined) return { kind: "unread" };
-  const labels = labelsOf(issue);
+  const jira = kit.jira;
+  if (jira === undefined) return { kind: "unread" };
+  const ticket = await jira.get(item);
+  if (ticket === undefined) return { kind: "unread" };
+  const labels = ticket.labels;
   if (mine && labels.includes(kit.labelClaimed) && !labels.includes(mine))
     return another(`it carries ${kit.labelClaimed} without ${mine}: another agent's claim`);
   const pulls = await gh.getAll(kit.host, `repos/${kit.slug}/pulls?state=open&per_page=100`);
   if (pulls === undefined) return { kind: "unread" };
   const theirs = pulls.map(obj).find((p) => {
-    if (!issueRefs(str(p.body), kit.slug, kit.slug).includes(item)) return false;
+    if (!issueRefs(str(p.body), kit.slug).includes(item)) return false;
     const byUs = login(str(obj(p.user).login)) === login(author) && (mine === "" || labelsOf(p).includes(mine));
     return !byUs;
   });
@@ -101,18 +104,19 @@ export async function reported(
       if (author && login(str(obj(p.user).login)) !== login(author)) got.push(`was not opened by ${author}`);
       if (mine && !labelsOf(p).includes(mine)) got.push(`does not carry ${mine}`);
       if (!body.includes(kit.me)) got.push("carries no session link");
-      if (n && !issueRefs(body, kit.slug, ref.slug).includes(n))
-        got.push(other ? `does not say Fixes or Part of ${kit.slug}#${n}` : `does not say Fixes #${n}`);
+      if (n && !issueRefs(body, kit.slug).includes(n))
+        got.push(other ? `does not say Fixes or Part of ${n}` : `does not say Fixes ${n}`);
       if (got.length > 0) missing.push(`pull request ${labelRef(ref, kit.slug)} ${got.join(", ")}`);
-      if (n && closesRefs(body, kit.slug, ref.slug).includes(n)) closes = true;
+      if (n && closesRefs(body, kit.slug).includes(n)) closes = true;
     }
     if (n && !closes)
       missing.push(
-        `none of them says Fixes #${n} — the one in ${kit.slug} does, or else one of the others, as Fixes ${kit.slug}#${n}`,
+        `none of them says Fixes ${n} — the one in ${kit.slug} does, or else one of the others, as Part of ${n}`,
       );
   } else {
+    // the report is this run's comment, on the ticket or on its pull request
     let got = false;
-    for (const raw of [...(n ? [n] : []), ...refs(prs)]) {
+    for (const raw of refs(prs)) {
       const ref = parsePrRef(raw, kit.slug);
       if (!ref) return { kind: "missing", why: `'${raw}' is not a pull request: #<n>, or <owner/name>#<n>` };
       const comments = await gh.get(
@@ -129,22 +133,32 @@ export async function reported(
         break;
       }
     }
+    // one token writes as one person, so a ticket's report is found by its session link alone
+    if (!got && n) {
+      const jira = kit.jira;
+      if (jira === undefined) return { kind: "unread" };
+      const comments = await jira.comments(n, since);
+      if (comments === undefined) return { kind: "unread" };
+      got = comments.some((c) => c.text.includes(kit.me));
+    }
     if (!got)
       missing.push(
-        `no comment from this run on #${n || prs}${prs && n ? ` or its pull request ${prs}` : ""} — say what you did, and what happens next, with this run's session link`,
+        `no comment from this run on ${n || prs}${prs && n ? ` or its pull request ${prs}` : ""} — say what you did, and what happens next, with this run's session link`,
       );
   }
   if (n && (outcome === "needs-info" || outcome === "blocked" || outcome === "released")) {
-    const issue = await gh.get(kit.host, `repos/${kit.slug}/issues/${n}`);
-    if (issue === undefined) return { kind: "unread" };
-    const labels = labelsOf(issue);
-    if (labels.includes(kit.labelClaimed)) missing.push(`#${n} still carries ${kit.labelClaimed}`);
+    const jira = kit.jira;
+    if (jira === undefined) return { kind: "unread" };
+    const ticket = await jira.get(n);
+    if (ticket === undefined) return { kind: "unread" };
+    const labels = ticket.labels;
+    if (labels.includes(kit.labelClaimed)) missing.push(`${n} still carries ${kit.labelClaimed}`);
     // the claim is the pair: giving it up drops both
-    if (mine && labels.includes(mine)) missing.push(`#${n} still carries ${mine}`);
+    if (mine && labels.includes(mine)) missing.push(`${n} still carries ${mine}`);
     if (outcome === "needs-info" && !labels.includes(kit.labelNeedsInfo))
-      missing.push(`#${n} does not carry ${kit.labelNeedsInfo}`);
+      missing.push(`${n} does not carry ${kit.labelNeedsInfo}`);
     if (outcome === "blocked" && !labels.includes(kit.labelFailed))
-      missing.push(`#${n} does not carry ${kit.labelFailed}`);
+      missing.push(`${n} does not carry ${kit.labelFailed}`);
   }
   return missing.length === 0 ? { kind: "reported" } : { kind: "missing", why: missing.join("; ") };
 }
@@ -163,7 +177,16 @@ export async function slackThread(kit: Kit, itemIn: string, prsIn: string, chat:
   const item = itemIn.startsWith("pr") ? "" : itemIn;
   const prs = itemIn.startsWith("pr") ? prsIn || itemIn.slice(2) : prsIn;
   let ts = "";
-  for (const raw of [...(item ? [item] : []), ...prs.split(/\s+/).filter((x) => x !== "")]) {
+  // the tracker's comments first: a ticket's thread marker lives there
+  if (item) {
+    const comments = await kit.jira?.comments(item);
+    for (const c of comments ?? []) {
+      const hits = [...c.text.matchAll(THREAD)].filter((m) => m[1] === chat);
+      const last = hits.at(-1)?.[2];
+      if (last) ts = last;
+    }
+  }
+  for (const raw of prs.split(/\s+/).filter((x) => x !== "")) {
     const ref = parsePrRef(raw, kit.slug);
     if (!ref || ref.slug !== kit.slug) continue;
     const issue = await gh.get(kit.host, `repos/${ref.slug}/issues/${ref.number}`);
@@ -183,7 +206,7 @@ export async function slackThread(kit: Kit, itemIn: string, prsIn: string, chat:
   return ts;
 }
 
-const PAIR = /^([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)=([UW][A-Z0-9]+)$/;
+const PAIR = /^([A-Za-z0-9](?:[A-Za-z0-9._@+-]*[A-Za-z0-9])?)=([UW][A-Z0-9]+)$/;
 
 /** `slack_people`'s pairs, GitHub login → Slack user id; a word not shaped `login=U…` is left out. */
 export function slackPeople(value: string): Map<string, string> {
@@ -205,13 +228,11 @@ export function slackPeople(value: string): Map<string, string> {
  */
 export async function requester(kit: Kit, item: string): Promise<{ login: string; slack: string } | undefined> {
   const people = slackPeople(kit.cfg.get("slack_people"));
-  if (people.size === 0 || !/^\d+$/.test(item)) return undefined;
-  const events = await kit.deps.github.getAll(kit.host, `repos/${kit.slug}/issues/${item}/events?per_page=100`);
-  const by = (events ?? [])
-    .map(obj)
-    .filter((e) => str(e.event) === "labeled" && str(obj(e.label).name) === kit.labelHandoff)
-    .map((e) => login(str(obj(e.actor).login)))
-    .at(-1);
+  if (people.size === 0 || item.startsWith("pr")) return undefined;
+  const jira = kit.jira;
+  if (jira === undefined) return undefined;
+  const who = await jira.labeller(item, kit.labelHandoff);
+  const by = login(who);
   if (!by || (kit.author && by === login(kit.author))) return undefined;
   const slack = people.get(by);
   return slack ? { login: by, slack } : undefined;

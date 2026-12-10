@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Command, type Deps, invoke, shimsLast } from "../src/factory/context.ts";
 import type { Conditional, GitHub, GraphQLResult } from "../src/factory/github.ts";
+import type { Jira, JiraComment, JiraIssue } from "../src/factory/jira.ts";
 import { kv } from "../src/factory/kv.ts";
 import { run } from "../src/factory/proc.ts";
 import {
@@ -24,6 +25,9 @@ export const ROOT = join(APP, "..");
 export const CONFIG = `Set up during onboarding.
 
 - repo: acme/widgets
+- jira_site: jsw.example.com
+- jira_project: ABC
+- jira_component: Checkout
 - author: dev-bot
 - app_url: https://platform.example.com
 - mode: autonomous
@@ -54,6 +58,90 @@ export class FakeClock implements Clock {
   /** An ISO time that many minutes back (negative: ahead). */
   ago(minutes: number): string {
     return iso(new Date(this.now().getTime() - minutes * 60_000));
+  }
+}
+
+/** A ticket as a test writes it: the GitHub-shaped fixture the suite already used, with a key. */
+export interface Ticket {
+  readonly key: string;
+  readonly title?: string;
+  readonly url?: string;
+  readonly labels?: readonly (string | { name: string })[];
+  readonly updated?: string;
+}
+
+/**
+ * Jira, from canned tickets. `labelled` answers what carries the label, `get`
+ * the one, and the writes record what they were asked to do. `down` is a
+ * tracker that cannot be read: every read undefined, never empty.
+ */
+export class FakeJira implements Jira {
+  readonly calls: string[] = [];
+  tickets: Ticket[] = [];
+  down = false;
+  /** Who the changelog says put each label on each ticket: `ABC-1:agent/implement` → a name. */
+  labellers = new Map<string, string>();
+  /** The comments on each ticket, oldest first. */
+  threads = new Map<string, JiraComment[]>();
+
+  /** The ticket's labels, as the kit reads them. */
+  private labelsOf(t: Ticket): string[] {
+    return (t.labels ?? []).map((l) => (typeof l === "string" ? l : l.name));
+  }
+  private issueOf(t: Ticket): JiraIssue {
+    return {
+      key: t.key,
+      summary: t.title ?? "",
+      description: "",
+      labels: this.labelsOf(t),
+      status: "To Do",
+      url: t.url ?? `https://jsw.example.com/browse/${t.key}`,
+      updated: t.updated ?? "2026-02-06T10:00:00.000+0000",
+      reporter: "",
+    };
+  }
+  async labelled(
+    _project: string,
+    label: string,
+    _limit = 50,
+    _component = "",
+  ): Promise<readonly JiraIssue[] | undefined> {
+    this.calls.push(`labelled ${label}`);
+    if (this.down) return undefined;
+    return this.tickets.filter((t) => this.labelsOf(t).includes(label)).map((t) => this.issueOf(t));
+  }
+  async get(key: string): Promise<JiraIssue | undefined> {
+    this.calls.push(`get ${key}`);
+    if (this.down) return undefined;
+    const t = this.tickets.find((x) => x.key.toLowerCase() === key.toLowerCase());
+    return t === undefined ? undefined : this.issueOf(t);
+  }
+  async labels(key: string, add: readonly string[], remove: readonly string[]): Promise<boolean> {
+    this.calls.push(`labels ${key} +${add.join(",")} -${remove.join(",")}`);
+    if (this.down) return false;
+    const t = this.tickets.find((x) => x.key.toLowerCase() === key.toLowerCase());
+    if (t === undefined) return false;
+    const now = this.labelsOf(t).filter((l) => !remove.includes(l));
+    for (const l of add) if (!now.includes(l)) now.push(l);
+    this.tickets = this.tickets.map((x) => (x === t ? { ...x, labels: now } : x));
+    return true;
+  }
+  async comment(key: string, text: string): Promise<boolean> {
+    this.calls.push(`comment ${key}`);
+    if (this.down) return false;
+    const list = this.threads.get(key) ?? [];
+    this.threads.set(key, [...list, { author: "dev-bot", text, created: "2026-02-06T11:00:00.000+0000" }]);
+    return true;
+  }
+  async labeller(key: string, label: string): Promise<string> {
+    this.calls.push(`labeller ${key} ${label}`);
+    return this.down ? "" : (this.labellers.get(`${key}:${label}`) ?? "");
+  }
+  async comments(key: string, _since = ""): Promise<readonly JiraComment[] | undefined> {
+    this.calls.push(`comments ${key}`);
+    if (this.down) return undefined;
+    // `since` is filtered by the tracker, and the fake does not: a test's comment is the run's report
+    return this.threads.get(key) ?? [];
   }
 }
 
@@ -179,13 +267,8 @@ export class FakeGitHub implements GitHub {
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const clone = (v: unknown): unknown => (v === undefined ? undefined : structuredClone(v));
 
-/** Issues and pull requests in `gh --json` shape, answered as the precheck's GraphQL query asks. */
-export function graphqlOf(
-  prs: readonly Record<string, unknown>[] = [],
-  handoff: readonly Record<string, unknown>[] = [],
-  claimed: readonly Record<string, unknown>[] = [],
-): unknown {
-  const nodes = (labels: unknown) => ({ nodes: labels ?? [] });
+/** The pull requests in `gh --json` shape, as the precheck's GraphQL query asks for them. */
+export function graphqlOf(prs: readonly Record<string, unknown>[] = []): unknown {
   return {
     prs: {
       nodes: prs.map((p) => ({
@@ -210,10 +293,6 @@ export function graphqlOf(
         statusCheckRollup: undefined,
       })),
     },
-    repository: {
-      handoff: { nodes: handoff.map((i) => ({ ...i, labels: nodes(i.labels) })) },
-      claimed: { nodes: claimed.map((i) => ({ ...i, labels: nodes(i.labels) })) },
-    },
   };
 }
 
@@ -231,6 +310,7 @@ export class Sandbox {
   readonly clock = new FakeClock();
   readonly runtime = new FakeRuntime();
   readonly github = new FakeGitHub();
+  readonly jira = new FakeJira();
   env: Record<string, string | undefined>;
 
   constructor() {
@@ -262,6 +342,7 @@ export class Sandbox {
       clock: this.clock,
       runtime: this.runtime,
       github: this.github,
+      jira: () => this.jira,
       io: { out: (s) => lines.out.push(s), err: (s) => lines.err.push(s) },
       stdin: () => stdin,
       lines,
@@ -362,7 +443,6 @@ export class Sandbox {
     for (const f of [".gitignore", "VERSION", "kit.yaml"])
       writeFileSync(join(this.home, f), readFileSync(join(ROOT, f)));
     this.write(".agents/skills/implement-issue/SKILL.md", "");
-    for (const d of ["grill", "file-issue"]) this.write(`.agents/defaults/${d}/SKILL.md`, "");
     symlinkSync("../.agents/skills", join(this.home, ".claude", "skills"));
     this.git(["init", "-q"]);
     this.git(["add", "-A"]);

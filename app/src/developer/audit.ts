@@ -11,7 +11,7 @@ import { splitRepo } from "../factory/config.ts";
 import type { Command, Deps } from "../factory/context.ts";
 import { readText } from "../factory/kv.ts";
 import { iso, nowSeconds } from "../factory/time.ts";
-import { Kit } from "./kit.ts";
+import { itemRef, Kit } from "./kit.ts";
 import { precheck } from "./precheck.ts";
 import { verify } from "./verify.ts";
 
@@ -113,7 +113,7 @@ export const audit: Command = async (deps) => {
       const text = lines.join("\n");
       const at = text.indexOf("Claimed, with no pull request and no run on it");
       const block = at < 0 ? "" : (text.slice(at).split("\n\n")[0] ?? "");
-      const resume = [...block.matchAll(/^- (#[0-9]+)/gm)].map((m) => m[1]).join(" ");
+      const resume = [...block.matchAll(/^- (#[0-9]+|[A-Z][A-Z0-9_]*-[0-9]+)/gm)].map((m) => m[1]).join(" ");
       o(
         resume
           ? `warn issues.orphaned — claimed, no pull request: ${resume}`
@@ -181,7 +181,7 @@ export function checkedLines(week: readonly string[], o: (s: string) => void): v
   else if (bad.length === 0) o(`ok   checks.required — ${recs.length} recorded, every one passed`);
   for (const r of bad)
     o(
-      `FAIL checks.required — ${r.check} ${r.result === "fail" ? "failed" : "did not run"} on ${r.issue === "main" ? "the default branch" : `#${r.issue}`}: ${r.cause || "no cause given"}`,
+      `FAIL checks.required — ${r.check} ${r.result === "fail" ? "failed" : "did not run"} on ${r.issue === "main" ? "the default branch" : itemRef(r.issue)}: ${r.cause || "no cause given"}`,
     );
   const byCause = new Map<string, Set<string>>();
   for (const r of bad) {
@@ -258,7 +258,7 @@ async function mainHealth(deps: Deps, kit: Kit, o: (s: string) => void): Promise
 }
 
 /**
- * The issues' Environments, issue-<n>, each kept until its pull request is done
+ * The issues' Environments, issue-<key>, each kept until its pull request is done
  * (docs/environments.md): one whose issue has no open pull request of yours
  * left is a deletion a run missed.
  */
@@ -269,7 +269,7 @@ async function leftEnvironments(deps: Deps, kit: Kit, o: (s: string) => void): P
     o("warn environments.left — not measured: the platform did not list Environments");
     return;
   }
-  const mine = envs.filter((e) => /^issue-[0-9]+$/.test(e.name));
+  const mine = envs.filter((e) => /^issue-[a-z0-9][a-z0-9-]*$/.test(e.name));
   if (mine.length === 0) {
     o("ok   environments.left — no issue Environment");
     return;
@@ -283,7 +283,9 @@ async function leftEnvironments(deps: Deps, kit: Kit, o: (s: string) => void): P
     return;
   }
   const kept = new Set(
-    open.items.flatMap((p) => [...(p.body ?? "").matchAll(/<!-- environment: (issue-[0-9]+) -->/g)].map((m) => m[1])),
+    open.items.flatMap((p) =>
+      [...(p.body ?? "").matchAll(/<!-- environment: (issue-[a-z0-9][a-z0-9-]*) -->/g)].map((m) => m[1]),
+    ),
   );
   const left = mine.filter((e) => !kept.has(e.name)).map((e) => e.name);
   o(

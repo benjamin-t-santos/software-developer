@@ -27,12 +27,14 @@ test("whole numbers fall back to their default, and mode is interactive unless i
   assert.equal(new Config("x", "- mode: sometimes\n").mode(), "interactive");
 });
 
-test("a pull request names its issue with Fixes, or Part of, in its own repository or another's", () => {
-  assert.deepEqual(issueRefs("Fixes #45\n\nFixes #7", "acme/widgets", "acme/widgets"), ["45", "7"]);
-  assert.deepEqual(issueRefs("Part of acme/widgets#3", "acme/widgets", "beta/kits"), ["3"]);
-  assert.deepEqual(issueRefs("Fixes #4", "acme/widgets", "beta/kits"), [], "a bare #4 elsewhere is that repository's");
-  assert.deepEqual(closesRefs("Part of acme/widgets#3", "acme/widgets", "beta/kits"), []);
-  assert.deepEqual(closesRefs("resolved ACME/Widgets#3", "acme/widgets", "beta/kits"), ["3"]);
+test("a pull request names its ticket by key, and another repository's issue as owner/name#n", () => {
+  assert.deepEqual(issueRefs("Fixes ABC-45\n\nPart of ABC-7", "acme/widgets"), ["ABC-45", "ABC-7"]);
+  assert.deepEqual(issueRefs("part of acme/widgets#3", "acme/widgets"), ["3"]);
+  assert.deepEqual(issueRefs("Fixes #4", "acme/widgets"), [], "a bare #4 is a pull request, not a ticket");
+  assert.deepEqual(issueRefs("Fixes beta/kits#4", "acme/widgets"), [], "another repository's issue is not this repo's");
+  assert.deepEqual(closesRefs("Part of ABC-3", "acme/widgets"), [], "Part of does not close");
+  assert.deepEqual(closesRefs("resolved ABC-3", "acme/widgets"), ["ABC-3"]);
+  assert.deepEqual(closesRefs("Fixes acme/widgets#3", "acme/widgets"), ["3"]);
 });
 
 test("a login is one login in every spelling GitHub uses", () => {

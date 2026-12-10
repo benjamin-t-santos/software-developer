@@ -22,7 +22,7 @@ const pr = (n: number, extra: Record<string, unknown> = {}) => ({
   number: n,
   title: `PR ${n}`,
   url: `https://gh/pr/${n}`,
-  body: "Fixes #7",
+  body: "Fixes ABC-7",
   reviewDecision: "REVIEW_REQUIRED",
   mergeable: "MERGEABLE",
   repository: { nameWithOwner: "acme/widgets" },
@@ -41,12 +41,12 @@ test("a slot running its Environment check reads as verifying, with no exclusive
   inSandbox(async (s) => {
     world(s);
     s.config("- verify_environment: make e2e ENV={environment}");
-    s.item("7", { state: "working", session: "sess-a", branch: "feat/7" });
-    s.lock("item-7", { session: "sess-a", item: "7", since: s.clock.ago(30) });
-    s.lock("slot-1", { session: "sess-a", item: "7", since: s.clock.ago(30), phase: "verify_environment" });
+    s.item("ABC-7", { state: "working", session: "sess-a", branch: "feat/ABC-7" });
+    s.lock("item-ABC-7", { session: "sess-a", item: "ABC-7", since: s.clock.ago(30) });
+    s.lock("slot-1", { session: "sess-a", item: "ABC-7", since: s.clock.ago(30), phase: "verify_environment" });
     s.runtime.running.add("sess-a");
     const snap = (await room(s).snapshot(true)) as Snap;
-    assert.equal(snap.flight.find((x: Snap) => x.item === "7").stage, "verifying");
+    assert.equal(snap.flight.find((x: Snap) => x.item === "ABC-7").stage, "verifying");
     assert.equal(snap.exclusive.lock, null, "no exclusive lock is taken");
     assert.equal(snap.config.verify_environment, "make e2e ENV={environment}");
   }));
@@ -68,22 +68,22 @@ test("each slot shows the Environment of the issue it works on, which outlives t
   inSandbox(async (s) => {
     world(s);
     s.config("- verify_environment: make e2e ENV={environment}");
-    s.lock("slot-1", { session: "sess-a", item: "7", slot: "1", since: s.clock.ago(5) });
+    s.lock("slot-1", { session: "sess-a", item: "ABC-7", slot: "1", since: s.clock.ago(5) });
     s.runtime.running.add("sess-a");
     s.runtime.envs = [
       {
-        name: "issue-7",
+        name: "issue-abc-7",
         state: "running",
         expiresAt: "2026-11-02T15:35:24.761Z",
-        endpoints: [{ name: "app", url: "https://app-issue-7-abc.env.example.com" }],
+        endpoints: [{ name: "app", url: "https://app-issue-abc-7-abc.env.example.com" }],
       },
-      { name: "issue-9", state: "running", expiresAt: "", endpoints: [] },
+      { name: "issue-abc-9", state: "running", expiresAt: "", endpoints: [] },
       { name: "slot-1", state: "running", expiresAt: "", endpoints: [] },
     ];
     const snap = (await room(s).snapshot(true)) as Snap;
-    assert.equal(snap.slots[0].environment.name, "issue-7");
-    assert.equal(snap.slots[0].environment.endpoints[0].url, "https://app-issue-7-abc.env.example.com");
-    assert.equal(snap.slots[1].environment, null, "a free slot shows none, though issue-9's still runs");
+    assert.equal(snap.slots[0].environment.name, "issue-abc-7");
+    assert.equal(snap.slots[0].environment.endpoints[0].url, "https://app-issue-abc-7-abc.env.example.com");
+    assert.equal(snap.slots[1].environment, null, "a free slot shows none, though issue-abc-9's still runs");
     s.runtime.down = true;
     const unread = (await room(s).snapshot(true)) as Snap;
     assert.equal(unread.slots[0].environment, undefined, "an unanswered platform is not measured, never none");
@@ -96,21 +96,21 @@ test("each slot shows the Environment of the issue it works on, which outlives t
 test("a parked item shows as parked, its slot free, watched by its waiter", () =>
   inSandbox(async (s) => {
     world(s, [pr(21)]);
-    s.item("7", { state: "in-review", pr: "21", session: "sess-a", branch: "feat/7" });
-    s.lock("item-7", {
+    s.item("ABC-7", { state: "in-review", pr: "21", session: "sess-a", branch: "feat/ABC-7" });
+    s.lock("item-ABC-7", {
       session: "sess-a",
-      item: "7",
+      item: "ABC-7",
       since: s.clock.ago(90),
       parked_at: s.clock.ago(5),
       waiter: "4242",
       waiter_boot: "boot-1",
     });
     const snap = (await room(s, { SD_LIVE_PIDS: "4242" }).snapshot(true)) as Snap;
-    const f = snap.flight.find((x: Snap) => x.item === "7");
+    const f = snap.flight.find((x: Snap) => x.item === "ABC-7");
     assert.equal(f.stage, "in-review");
     assert.equal(f.slot, "", "a parked item holds no slot");
     assert.equal(f.watched, "waiter");
-    assert.equal(snap.locks.find((l: Snap) => l.name === "item-7").holder, "parked");
+    assert.equal(snap.locks.find((l: Snap) => l.name === "item-ABC-7").holder, "parked");
     assert.deepEqual(
       snap.alarms.map((a: Snap) => a.code),
       [],
@@ -121,10 +121,10 @@ test("a parked item shows as parked, its slot free, watched by its waiter", () =
 test("parked with only a booking is an advisory; with nothing, it reads dead", () =>
   inSandbox(async (s) => {
     world(s, [pr(21, { reviewDecision: "APPROVED" })]);
-    s.item("7", { state: "awaiting-merge", pr: "21", session: "sess-a" });
-    s.lock("item-7", {
+    s.item("ABC-7", { state: "awaiting-merge", pr: "21", session: "sess-a" });
+    s.lock("item-ABC-7", {
       session: "sess-a",
-      item: "7",
+      item: "ABC-7",
       since: s.clock.ago(90),
       parked_at: s.clock.ago(5),
       wake_at: s.clock.ago(-60),
@@ -134,60 +134,50 @@ test("parked with only a booking is an advisory; with nothing, it reads dead", (
     assert.equal(snap.flight[0].watched, "booking");
     assert.match(
       snap.alarms.map((a: Snap) => `${a.code} ${a.text}`).join("\n"),
-      /NO-WAITER #7 is parked with no waiter running/,
+      /NO-WAITER ABC-7 is parked with no waiter running/,
     );
     s.write(
-      "locks/item-7/owner",
-      s.read("locks/item-7/owner").replace(/^- wake_at: .*$/m, `- wake_at: ${s.clock.ago(120)}`),
+      "locks/item-ABC-7/owner",
+      s.read("locks/item-ABC-7/owner").replace(/^- wake_at: .*$/m, `- wake_at: ${s.clock.ago(120)}`),
     );
     snap = (await room(s).snapshot(true)) as Snap;
     assert.equal(snap.locks[0].holder, "dead");
     assert.match(snap.alarms.map((a: Snap) => a.code).join(" "), /DEAD/);
   }));
 
-test("the queue is what the precheck would offer; set-aside issues are ours only when this instance started them", () =>
+test("the queue is what the precheck would offer; set-aside tickets are ours only when this instance started them", () =>
   inSandbox(async (s) => {
-    const issue = (n: number, labels: string[]) => ({
-      number: n,
-      title: `I${n}`,
-      url: `u${n}`,
-      createdAt: "2026-09-24T09:00:00Z",
-      labels: { nodes: labels.map((name) => ({ name })) },
-    });
-    world(s, [], {
-      handoff: {
-        totalCount: 60,
-        nodes: [
-          issue(1, ["agent/implement"]),
-          issue(2, ["agent/implement", "agent/in-progress", "agent/other"]),
-          issue(5, ["agent/implement"]),
-        ],
-      },
-      info: { totalCount: 2, nodes: [issue(3, ["agent/needs-info"]), issue(4, ["agent/needs-info"])] },
-    });
-    s.item("3", { state: "needs-info" });
-    s.lock("item-5", { session: "sess-a", item: "5" });
+    world(s);
+    s.jira.tickets = [
+      { key: "ABC-1", title: "I1", labels: ["agent/implement"] },
+      { key: "ABC-2", title: "I2", labels: ["agent/implement", "agent/in-progress", "agent/other"] },
+      { key: "ABC-5", title: "I5", labels: ["agent/implement"] },
+      { key: "ABC-3", title: "I3", labels: ["agent/needs-info"] },
+      { key: "ABC-4", title: "I4", labels: ["agent/needs-info"] },
+    ];
+    s.item("ABC-3", { state: "needs-info" });
+    s.lock("item-ABC-5", { session: "sess-a", item: "ABC-5" });
     const snap = (await room(s).snapshot(true)) as Snap;
     assert.deepEqual(
-      snap.queue.map((i: Snap) => i.number),
-      [1],
+      snap.queue.map((i: Snap) => i.key),
+      ["ABC-1"],
       "another agent's claim is never queued for us, nor an item a run holds before it claims",
     );
-    assert.equal(snap.totals.handoff, 60, "GitHub's count, past the 50 read");
+    assert.equal(snap.totals.handoff, 3, "the tickets carrying the hand-off label");
     assert.equal(snap.totals.queue_taken, 2);
     assert.deepEqual(
-      snap.needs_info.map((i: Snap) => i.number),
-      [3],
+      snap.needs_info.map((i: Snap) => i.key),
+      ["ABC-3"],
     );
     assert.equal(snap.totals.needs_info_others, 1);
   }));
 
 test("the resume counts and the log come from TICK.log", () => {
   const log = [
-    "2026-09-20T10:00:00Z resumed session=a issue=7 slot=1 pr=21 minutes=0 cause=waiter",
-    "2026-09-23T10:00:00Z resumed session=a issue=7 slot=1 pr=21 minutes=0 cause=operator",
-    "2026-09-24T10:00:00Z resumed session=b issue=7 slot=2 pr=21 minutes=0 cause=fresh prev=a",
-    '2026-09-24T10:05:00Z abandoned session=c issue=8 slot=- pr=- minutes=4 reason="parked, its waiter gone"',
+    "2026-09-20T10:00:00Z resumed session=a issue=ABC-7 slot=1 pr=21 minutes=0 cause=waiter",
+    "2026-09-23T10:00:00Z resumed session=a issue=ABC-7 slot=1 pr=21 minutes=0 cause=operator",
+    "2026-09-24T10:00:00Z resumed session=b issue=ABC-7 slot=2 pr=21 minutes=0 cause=fresh prev=a",
+    '2026-09-24T10:05:00Z abandoned session=c issue=ABC-8 slot=- pr=- minutes=4 reason="parked, its waiter gone"',
   ].join("\n");
   assert.deepEqual(resumeCounts(log, "2026-09-21T00:00:00Z"), {
     total: 2,
@@ -232,15 +222,15 @@ test("sweep goes through run-state, and frees only what the runtime proves gone"
   inSandbox(async (s) => {
     world(s);
     s.runtime.running.add("sess-live");
-    s.lock("slot-1", { session: "sess-live", item: "7", slot: "1", since: s.clock.ago(5) });
-    s.lock("slot-2", { session: "sess-gone", item: "8", slot: "2", since: s.clock.ago(5) });
+    s.lock("slot-1", { session: "sess-live", item: "ABC-7", slot: "1", since: s.clock.ago(5) });
+    s.lock("slot-2", { session: "sess-gone", item: "ABC-8", slot: "2", since: s.clock.ago(5) });
     const out = await room(s).sweep();
-    assert.deepEqual(out.freed, ["#8"]);
+    assert.deepEqual(out.freed, ["ABC-8"]);
     assert.ok(existsSync(join(s.locks, "slot-1")));
     assert.ok(!existsSync(join(s.locks, "slot-2")));
     assert.match(
       s.read("work/TICK.log"),
-      /abandoned session=sess-gone issue=8/,
+      /abandoned session=sess-gone issue=ABC-8/,
       "logged by run-state, as the precheck's sweep is",
     );
   }));
@@ -300,24 +290,24 @@ test("a required check that did not pass is an alarm with its cause, and a pass 
   inSandbox(async (s) => {
     world(s);
     s.config("- verify_required_paths: ui/");
-    s.item("7", {
+    s.item("ABC-7", {
       state: "blocked",
       session: "sess-a",
-      branch: "feat/7",
+      branch: "feat/ABC-7",
       checked: "verify_exclusive skipped abc123def456 no /dev/kvm",
     });
-    s.item("8", {
+    s.item("ABC-8", {
       state: "parked",
       session: "sess-b",
-      branch: "feat/8",
+      branch: "feat/ABC-8",
       checked: "verify_exclusive pass fed654cba321",
     });
-    s.lock("item-7", { session: "sess-a", item: "7", since: s.clock.ago(5) });
-    s.lock("item-8", { session: "sess-b", item: "8", since: s.clock.ago(5) });
+    s.lock("item-ABC-7", { session: "sess-a", item: "ABC-7", since: s.clock.ago(5) });
+    s.lock("item-ABC-8", { session: "sess-b", item: "ABC-8", since: s.clock.ago(5) });
     s.runtime.running.add("sess-a");
     s.runtime.running.add("sess-b");
     const snap = (await room(s).snapshot(true)) as Snap;
-    const f7 = snap.flight.find((x: Snap) => x.item === "7");
+    const f7 = snap.flight.find((x: Snap) => x.item === "ABC-7");
     assert.deepEqual(f7.checked, {
       check: "verify_exclusive",
       result: "skipped",
@@ -329,7 +319,7 @@ test("a required check that did not pass is an alarm with its cause, and a pass 
     assert.equal(check[0].level, "alarm");
     assert.match(
       check[0].text,
-      /#7: verify_exclusive did not run on abc123def456 — no \/dev\/kvm · held back from review/,
+      /ABC-7: verify_exclusive did not run on abc123def456 — no \/dev\/kvm · held back from review/,
     );
     assert.equal(snap.config.verify_required_paths, "ui/");
   }));
@@ -341,9 +331,9 @@ test("every issue's Environment is listed, slot or not, and one with no open pul
         number: 21,
         title: "x",
         url: "u",
-        headRefName: "feat/7",
+        headRefName: "feat/ABC-7",
         baseRefName: "main",
-        body: "Fixes #7",
+        body: "Fixes ABC-7",
         author: { login: "dev-bot" },
         labels: { nodes: [] },
         reviewDecision: "REVIEW_REQUIRED",
@@ -354,19 +344,19 @@ test("every issue's Environment is listed, slot or not, and one with no open pul
     ]);
     s.config("- verify_environment: make e2e ENV={environment}");
     s.runtime.envs = [
-      { name: "issue-7", state: "hibernated", expiresAt: "", endpoints: [] },
-      { name: "issue-9", state: "running", expiresAt: "", endpoints: [] },
+      { name: "issue-abc-7", state: "hibernated", expiresAt: "", endpoints: [] },
+      { name: "issue-abc-9", state: "running", expiresAt: "", endpoints: [] },
       { name: "scratch", state: "running", expiresAt: "", endpoints: [] },
     ];
     const snap = (await room(s).snapshot(true)) as Snap;
     assert.deepEqual(
       snap.environments.map((e: Snap) => e.name),
-      ["issue-7", "issue-9"],
+      ["issue-abc-7", "issue-abc-9"],
       "the issues' own, with no slot held",
     );
     const left = snap.alarms.filter((a: Snap) => a.code === "ENV-LEFT");
     assert.equal(left.length, 1);
-    assert.match(left[0].text, /issue-9 has no open pull request left/);
+    assert.match(left[0].text, /issue-abc-9 has no open pull request left/);
     s.runtime.down = true;
     assert.equal(((await room(s).snapshot(true)) as Snap).environments, null, "not measured, never none");
   }));

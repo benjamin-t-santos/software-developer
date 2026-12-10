@@ -9,7 +9,7 @@
 // one `app_url` names, and its siblings. The session link and the
 // `<!-- slack-thread: … -->` marker are the two the rules ask for, and are
 // read past, as is a line `Environment: <address>` with its
-// `<!-- environment: issue-<n> -->` marker (docs/environments.md), and the
+// `<!-- environment: issue-<key> -->` marker (docs/environments.md), and the
 // Slack thread's link on a pull request's `Requested by` line (implement-issue → 6). Exit 1 names each hit by line, a credential never by its value;
 // any other URL is listed as a note, for the run to judge, and leaves exit 0.
 // What a shape cannot see — a paraphrase, a name, a quote — stays judgment.
@@ -39,7 +39,7 @@ const SHAPES: readonly (readonly [string, RegExp])[] = [
 const URL = /https?:\/\/([^/\s)>\]"'`]+)\S*/gi;
 const HOST = /\b[a-z0-9-]+(\.[a-z0-9-]+)+\b/gi;
 const PUBLIC_HOST = /(^|\.)(github\.com|githubusercontent\.com|slack\.com)$/i;
-const MARKER = /<!-- slack-thread: [A-Z0-9]+ [0-9]+\.[0-9]+ -->|<!-- environment: issue-[0-9]+ -->/g;
+const MARKER = /<!-- slack-thread: [A-Z0-9]+ [0-9]+\.[0-9]+ -->|<!-- environment: issue-[a-z0-9][a-z0-9-]* -->/g;
 /** The pull request's link to its Environment (docs/environments.md), on a line of its own. */
 const ENVIRONMENT_LINE = /^Environment: https:\/\/\S+$/;
 /** The pull request's first line, who asked and where; its Slack thread's link alone is read past on it. */

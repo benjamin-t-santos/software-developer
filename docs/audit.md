@@ -45,7 +45,7 @@ default branch every slot inherits broken.
   repository: say so, for the operator to file — you never act on a repository
   other than `repo` and `repos_also`.
 - **A sample of the week's work.** Up to three pull requests you opened or
-  updated: `Fixes #<n>` and the session line are in the body, the review label
+  updated: `Fixes <KEY>` and the session line are in the body, the review label
   was applied when `label_review` is set, nothing outside `repo` and
   `repos_also` was touched.
 

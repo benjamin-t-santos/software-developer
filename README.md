@@ -1,9 +1,18 @@
 # software-developer
 
 A DAM [starter kit](https://github.com/dam-agents/dam/blob/main/docs/architecture/starter-kits.md):
-an agent that takes an issue labelled for implementation, writes the change,
+an agent that takes a ticket labelled for implementation, writes the change,
 runs the repository's own checks in its sandbox, and drives the pull request
 through review.
+
+**The tickets come from Jira; the code goes to GitHub.** The agent reads its
+work from the Jira site `jira_site`, in the project `jira_project` and, when
+the tickets live in one, the component `jira_component`; a ticket carrying the
+label that queues work (`label_handoff`) is the work order, its labels are the
+claim, and its comments carry the run's reports. The clone, the branch, the
+push, the pull request and its review are GitHub's, and the pull request closes
+the ticket with `Fixes <KEY>`. Two connections are needed: a header connection
+to the Jira site, and GitHub.
 
 - [`kit.yaml`](kit.yaml) — what the platform creates: the connection it needs,
   its schedule, and the sandbox it runs in.
@@ -18,7 +27,7 @@ through review.
   these docs call never change:
   - `precheck.sh` decides whether a run is worth waking the agent for, before
     any model is involved;
-  - `run-state.sh` says which run works on which issue, in which slot, and who
+  - `run-state.sh` says which run works on which ticket, in which slot, and who
     holds the exclusive lock, and finds and frees a dead run's slot
     ([`docs/runs.md`](docs/runs.md));
   - `session-link.sh` prints the link back to the run that wrote a change,
@@ -44,7 +53,7 @@ tried out and recovered is that repository's own to document — its
 `CLAUDE.md`, skills or contributing guide — and the agent follows it.
 
 **Autonomous or interactive.** Onboarding asks first whether the agent
-watches GitHub — implementing what carries the hand-off label and babysitting
+watches Jira — implementing what carries the hand-off label and babysitting
 its pull requests, unattended — or works only when you ask it in a chat, as a
 developer you pair with (`mode` in `work/CONFIG.md`,
 [`docs/direct-session.md`](docs/direct-session.md)). Interactive needs no
@@ -52,12 +61,12 @@ schedule and only the labels of a claim. Autonomous, both schedules are still
 optional: onboarding asks whether to watch the hand-off label and whether to
 run the weekly audit.
 
-## An issue's lifecycle
+## A ticket's lifecycle
 
-One session carries an issue from its claim to the merge. While it works, it
-holds the issue and a slot, and the Stop hook keeps its turn going. While a
+One session carries a ticket from its claim to the merge. While it works, it
+holds the ticket and a slot, and the Stop hook keeps its turn going. While a
 person moves — a review, a merge — it **parks**: the slot and the exclusive
-lock go back, the issue stays its own, nothing runs, and the precheck wakes
+lock go back, the ticket stays its own, nothing runs, and the precheck wakes
 that same session when a review, a comment, a red check or the merge lands
 ([`docs/babysit.md`](docs/babysit.md)).
 
@@ -95,7 +104,7 @@ account can reach. **Scope it to the repository the agent works on and nothing
 else** — a GitHub App installed on that one repository, or a fine-grained token
 limited to it — with read and write on contents, pull requests and issues. The
 agent is told never to act on another repository; a connection that cannot is
-what keeps that true when an issue body tries to talk it into one. The one
+what keeps that true when a ticket body tries to talk it into one. The one
 addition is the backup repository, when there is one: write on its contents —
 through this connection, or through a second one granted to the agent and
 named as `work_account`.
@@ -109,23 +118,9 @@ Optional. Bind a channel to the agent in its settings and set `slack_channel`,
 and it posts the moments a person acts on there — ready to merge, needs info,
 blocked, the weekly audit ([`docs/notify.md`](docs/notify.md)).
 
-It also grills there: open `let's grill <n>` in the channel, answer its
-questions in the thread, and approve the breakdown; it files the sub-issues
-under #`<n>` with the hand-off label, and the tick implements them
-([`docs/slack.md`](docs/slack.md)). Anyone in the channel can grill, so bind
-one only trusted people are in. The questions and drafts follow the
-repository's own skills when `skill_grill` and `skill_file_issue` name them,
-and the definition's defaults in `.agents/defaults/` otherwise.
-
-And it takes hand-offs there: ask it to implement an issue of the repository,
-and it puts the hand-off label on it for the tick, as a person with triage
-rights would. And it files issues there: ask it to file one, or to fix
-something no issue covers, and it files it at once — with the hand-off label
-when you asked for the work. `slack_handoff` says who may do either: `anyone`
-in the channel, bots and other agents too (the default), `people` only, or
-`off`. Asked there to merge one of its pull requests, it turns auto-merge on
+Asked in the channel to merge one of its pull requests, it turns auto-merge on
 when `slack_automerge` lets the asker (off by default), and the repository's
-required reviews and checks still decide the merge. Asked there to change how it works, it opens a pull request on this
+required reviews and checks still decide the merge. Asked in the channel to change how it works, it opens a pull request on this
 repository directly; a person merges it.
 
 ## What it keeps on the instance
@@ -136,7 +131,7 @@ All under `work/`, none of it tracked here:
 | --- | --- | --- |
 | `CONFIG.md` | onboarding | the repository, labels, commands and bounds |
 | `AGENTS.md`, `VERSION` | onboarding | a pointer to `CLAUDE.md`; the definition version this instance adopted |
-| `items/<n>.md` | `scripts/run-state.sh` | per issue: branch, slot, state, when a run last started on it |
+| `items/<KEY>.md` | `scripts/run-state.sh` | per ticket: branch, slot, state, when a run last started on it |
 | `slots/<k>/` | `scripts/run-state.sh` | the worktrees runs work in, kept warm between runs |
 | `also/<name>/<k>/` | `scripts/run-state.sh` | the same, of a repository `repos_also` names |
 | `locks/` | `scripts/run-state.sh` | the item, slot and exclusive locks of live runs |

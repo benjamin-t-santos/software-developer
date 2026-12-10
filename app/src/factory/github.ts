@@ -174,27 +174,36 @@ export function login(s: string | undefined | null): string {
 
 const CLOSING = "fix(?:es|ed)?|close[sd]?|resolve[sd]?";
 
-function refs(body: string | undefined | null, root: string, here: string, kw: string): string[] {
-  const re = new RegExp(`(?:${kw}) ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#([0-9]+)`, "gi");
+/** A ticket key as Jira spells it: `ABC-123`. */
+export const ISSUE_KEY = "[A-Z][A-Z0-9_]*-[0-9]+";
+
+/**
+ * The issues of `root` a body names, under one of the closing words: the Jira
+ * ticket by its key, and a GitHub issue of another repository as
+ * `<owner/name>#<n>`. `root`'s own issues are tickets, so a bare `#<n>` is not
+ * one: those are this repository's pull requests.
+ */
+function refs(body: string | undefined | null, root: string, kw: string): string[] {
+  const re = new RegExp(`(?:${kw})\\s+(?:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([0-9]+)|(${ISSUE_KEY}))`, "gi");
   const out: string[] = [];
   for (const m of (body ?? "").matchAll(re)) {
-    const repo = m[1] ?? here;
-    if (repo.toLowerCase() === root.toLowerCase() && m[2]) out.push(m[2]);
+    if (m[3]) out.push(m[3].toUpperCase());
+    else if (m[1] && m[2] && m[1].toLowerCase() === root.toLowerCase()) out.push(m[2]);
   }
   return out;
 }
 
 /**
- * The issues of `root` a pull request of `here` names: `Fixes #<n>` in root
- * itself, `Fixes <root>#<n>` from another repository, and `Part of` beside
- * the closing words. How a pull request is paired with its issue — a change
- * here orphans every open one.
+ * The issues of `root` a pull request names: `Fixes PROJ-123` for the ticket
+ * the work came from, `Part of acme/api#12` for an issue of another
+ * repository. How a pull request is paired with its issue — a change here
+ * orphans every open one.
  */
-export function issueRefs(body: string | undefined | null, root: string, here: string): string[] {
-  return refs(body, root, here, `${CLOSING}|part of`);
+export function issueRefs(body: string | undefined | null, root: string): string[] {
+  return refs(body, root, `${CLOSING}|part of`);
 }
 
 /** The issues of `root` a pull request closes when it merges. */
-export function closesRefs(body: string | undefined | null, root: string, here: string): string[] {
-  return refs(body, root, here, CLOSING);
+export function closesRefs(body: string | undefined | null, root: string): string[] {
+  return refs(body, root, CLOSING);
 }

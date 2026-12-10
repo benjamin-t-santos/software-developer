@@ -27,16 +27,15 @@ import { run } from "../factory/proc.ts";
 import type { SessionInfo } from "../factory/runtime.ts";
 import { epoch, iso, nowSeconds } from "../factory/time.ts";
 import { parseChecked } from "./checks.ts";
-import { ATTENDED_STALE_MIN, Kit } from "./kit.ts";
+import { ATTENDED_STALE_MIN, itemRef, Kit } from "./kit.ts";
 import { commentsSince, toComment } from "./pulls.ts";
 import { RunState, transcriptMtime } from "./run-state.ts";
 
 export const PORT = 5555;
 const GH_TTL_SECONDS = 60;
 
-/** Everything the page reads from GitHub, in one GraphQL request. */
-export const QUERY = `query($open: String!, $merged: String!, $owner: String!, $name: String!,
-    $handoff: String!, $claimed: String!, $info: String!, $failed: String!) {
+/** Everything the page reads from GitHub, in one GraphQL request: the pull requests. The tickets come from Jira. */
+export const QUERY = `query($open: String!, $merged: String!) {
   rateLimit { remaining limit resetAt }
   open: search(query: $open, type: ISSUE, first: 50) { nodes { ... on PullRequest {
     number title url isDraft body reviewDecision mergeable headRefName baseRefName updatedAt
@@ -47,16 +46,7 @@ export const QUERY = `query($open: String!, $merged: String!, $owner: String!, $
       ... on StatusContext { context state }
       ... on CheckRun { name status conclusion } } } } } } } } } }
   merged: search(query: $merged, type: ISSUE, first: 20) { nodes { ... on PullRequest {
-    number title url mergedAt repository { nameWithOwner } } } }
-  repository(owner: $owner, name: $name) {
-    handoff: issues(labels: [$handoff], states: OPEN, first: 50, orderBy: {field: CREATED_AT, direction: ASC}) {
-      totalCount nodes { number title url createdAt labels(first: 20) { nodes { name } } } }
-    claimed: issues(labels: [$claimed], states: OPEN, first: 50) {
-      totalCount nodes { number title url updatedAt labels(first: 20) { nodes { name } } } }
-    info: issues(labels: [$info], states: OPEN, first: 30) {
-      totalCount nodes { number title url updatedAt labels(first: 20) { nodes { name } } } }
-    failed: issues(labels: [$failed], states: OPEN, first: 30) {
-      totalCount nodes { number title url updatedAt labels(first: 20) { nodes { name } } } } } }`;
+    number title url mergedAt repository { nameWithOwner } } } } }`;
 
 type Json = Record<string, unknown>;
 const obj = (v: unknown): Json => (v !== null && typeof v === "object" ? (v as Json) : {});
@@ -261,7 +251,6 @@ export class ControlRoom {
       this.gh = { at: now, error: "no repo in work/CONFIG.md" };
       return this.gh;
     }
-    const [owner = "", name = ""] = kit.slug.split("/");
     const scopes = [`repo:${kit.slug}`];
     for (const p of kit.cfg.list("repos_also"))
       if (p.endsWith("/*")) scopes.push(`org:${p.slice(0, -2)}`);
@@ -272,12 +261,6 @@ export class ControlRoom {
     const r = await this.deps.github.graphql<Json>(kit.host, QUERY, {
       open: `${scopes.join(" ")} is:pr is:open author:${author}${mine}`,
       merged: `${scopes.join(" ")} is:pr is:merged author:${author}${mine} merged:>=${week}`,
-      owner,
-      name,
-      handoff: kit.labelHandoff,
-      claimed: kit.labelClaimed,
-      info: kit.labelNeedsInfo,
-      failed: kit.labelFailed,
     });
     this.gh = r.data ? { at: now, data: r.data } : { at: now, error: (r.error ?? "GraphQL refused").slice(0, 300) };
     return this.gh;
@@ -289,7 +272,7 @@ export class ControlRoom {
     const now = nowSeconds(this.deps.clock);
     const listed = await this.deps.runtime.sessions();
     const sessions = listed && new Map(listed.map((s) => [s.id, s]));
-    // The Environment of the issue a slot works on, issue-<n>, when the instance
+    // The Environment of the issue a slot works on, issue-<key>, when the instance
     // uses them: null for one not made yet, undefined when the platform
     // did not answer.
     const perSlot = kit.usesEnvironments;
@@ -298,14 +281,16 @@ export class ControlRoom {
     const envOf = (k: string) =>
       envs === undefined
         ? undefined
-        : (envs.find((e) => issueOf(k) !== "" && e.name === `issue-${issueOf(k)}`) ?? null);
+        : (envs.find((e) => issueOf(k) !== "" && e.name === `issue-${issueOf(k).toLowerCase()}`) ?? null);
     const locks = await Promise.all(kit.locks.all().map((h) => lockView(kit, h, sessions, now)));
     const dirty = existsSync(join(kit.locks.dir, "exclusive.dirty"));
     // every issue's Environment, slot or not: one waits with its pull request for review
     const issueEnvs =
       envs === undefined
         ? undefined
-        : envs.filter((e) => /^issue-[0-9]+$/.test(e.name)).map((e) => ({ ...e, item: e.name.slice("issue-".length) }));
+        : envs
+            .filter((e) => /^issue-[a-z0-9][a-z0-9-]*$/.test(e.name))
+            .map((e) => ({ ...e, item: e.name.slice("issue-".length).toUpperCase() }));
     const n = kit.slotCount;
     const closed = kit.closedSlots;
     const slots = Array.from({ length: n }, (_, i) => {
@@ -328,7 +313,6 @@ export class ControlRoom {
     }
     const gh = await this.github(kit, force);
     const data = gh.data;
-    const repoData = obj(data?.repository);
 
     // pull requests
     const prs = nodes(data?.open).map((p) => {
@@ -366,7 +350,7 @@ export class ControlRoom {
         checks_passed: passed,
         reviews,
         last_comment: people.length ? { by: people.at(-1)?.login, at: people.at(-1)?.at } : null,
-        issues: issueRefs(str(p.body), kit.slug, repo),
+        issues: issueRefs(str(p.body), kit.slug),
       };
     });
     const merged = nodes(data?.merged).map((p) => ({
@@ -376,31 +360,31 @@ export class ControlRoom {
       url: str(p.url),
       at: str(p.mergedAt),
     }));
-    const issues = (key: string) =>
-      nodes(repoData[key]).map((i) => ({
-        number: Number(i.number),
-        title: str(i.title),
-        url: str(i.url),
-        labels: nodes(i.labels).map((l) => str(l.name)),
-        at: str(i.createdAt) || str(i.updatedAt),
-      }));
-    const total = (key: string) => {
-      const t = obj(repoData[key]).totalCount;
-      return typeof t === "number" ? t : null;
-    };
-    const handoff = issues("handoff");
-    const claimed = issues("claimed").filter((i) => !kit.labelMine || i.labels.includes(kit.labelMine));
-    const claimedNums = new Set(claimed.map((i) => String(i.number)));
+    // the tickets, from the tracker: four label queries, cached with the pull requests
+    const jira = kit.jira;
+    const tickets = async (label: string) =>
+      jira === undefined
+        ? []
+        : ((await jira.labelled(kit.jiraProject, label, 50, kit.jiraComponent)) ?? []).map((i) => ({
+            key: i.key,
+            title: i.summary,
+            url: i.url,
+            labels: i.labels,
+            at: i.updated,
+          }));
+    const handoff = await tickets(kit.labelHandoff);
+    const claimed = (await tickets(kit.labelClaimed)).filter((i) => !kit.labelMine || i.labels.includes(kit.labelMine));
+    const claimedNums = new Set(claimed.map((i) => i.key));
     // the queue is what the precheck would offer: not claimed by anyone, asked or failed, and
     // not held — a run that has just started holds its item before it swaps the labels
     const taken = new Set([kit.labelClaimed, kit.labelNeedsInfo, kit.labelFailed]);
     const held = new Set(locks.filter((l) => l.kind === "item").map((l) => l.key));
-    const queue = handoff.filter((i) => !i.labels.some((l) => taken.has(l)) && !held.has(String(i.number)));
-    // needs-info and failed carry no claim: ours are the issues this instance ever started
-    const infoAll = issues("info");
-    const failedAll = issues("failed");
-    const needsInfo = infoAll.filter((i) => items.has(String(i.number)));
-    const failedOurs = failedAll.filter((i) => items.has(String(i.number)));
+    const queue = handoff.filter((i) => !i.labels.some((l) => taken.has(l)) && !held.has(i.key));
+    // needs-info and failed carry no claim: ours are the tickets this instance ever started
+    const infoAll = await tickets(kit.labelNeedsInfo);
+    const failedAll = await tickets(kit.labelFailed);
+    const needsInfo = infoAll.filter((i) => items.has(i.key));
+    const failedOurs = failedAll.filter((i) => items.has(i.key));
 
     // items in flight: held, claimed, or with an open pull request of ours
     const itemLocks = new Map(locks.filter((l) => l.kind === "item").map((l) => [l.key, l]));
@@ -411,11 +395,7 @@ export class ControlRoom {
     const keys = new Set([...itemLocks.keys(), ...claimedNums, ...prByIssue.keys()]);
     for (const p of prs) if (p.issues.length === 0 && p.ref.startsWith("#")) keys.add(`pr${p.number}`);
     const flight = [...keys]
-      .sort(
-        (a, b) =>
-          Number(a.startsWith("pr")) - Number(b.startsWith("pr")) ||
-          Number(a.replace(/\D/g, "")) - Number(b.replace(/\D/g, "")),
-      )
+      .sort((a, b) => Number(a.startsWith("pr")) - Number(b.startsWith("pr")) || a.localeCompare(b, "en"))
       .map((k) => {
         const lk = itemLocks.get(k) ?? null;
         const it = items.get(k) ?? new Map<string, string>();
@@ -434,7 +414,7 @@ export class ControlRoom {
         else if (ps.length > 0) stage = ps.every((p) => p.decision === "APPROVED") ? "awaiting-merge" : "in-review";
         else if (["waiting-lock", "waiting-env", "needs-info", "blocked"].includes(state)) stage = state;
         else stage = "orphan";
-        const iss = claimed.find((i) => String(i.number) === k);
+        const iss = claimed.find((i) => i.key === k);
         return {
           item: k,
           title: iss?.title || ps[0]?.title || "",
@@ -503,14 +483,14 @@ export class ControlRoom {
         alarms.push({
           level: "adv",
           code: "EXCL-LONG",
-          text: `the exclusive lock held ${l.held_min} min by #${l.item}`,
+          text: `the exclusive lock held ${l.held_min} min by ${itemRef(l.item)}`,
           item: l.item,
         });
       if (l.kind === "item" && l.parked_at && l.kept_by === "booking")
         alarms.push({
           level: "adv",
           code: "NO-WAITER",
-          text: `#${l.key} is parked with no waiter running: only its wake-up at ${l.wake_at} will bring its session back`,
+          text: `${itemRef(l.key)} is parked with no waiter running: only its wake-up at ${l.wake_at} will bring its session back`,
           item: l.key,
         });
     }
@@ -523,7 +503,7 @@ export class ControlRoom {
         alarms.push({
           level: "adv",
           code: "MULTI",
-          text: `session ${sid.slice(0, 8)} holds ${its.length} item locks (${its.map((i) => (i.startsWith("pr") ? i : `#${i}`)).join(", ")}): one run, one item (CLAUDE.md → The tick)`,
+          text: `session ${sid.slice(0, 8)} holds ${its.length} item locks (${its.map((i) => (i.startsWith("pr") ? i : itemRef(i))).join(", ")}): one run, one item (CLAUDE.md → The tick)`,
         });
     for (const s of slots)
       if (s.exists && !s.lock && ("dirty" in s ? s.dirty || s.unpushed : false))
@@ -537,7 +517,7 @@ export class ControlRoom {
         alarms.push({
           level: "alarm",
           code: "CHECK",
-          text: `#${f.item}: ${f.checked.check} ${f.checked.result === "fail" ? "failed" : "did not run"} on ${f.checked.commit} — ${f.checked.cause}${f.state === "blocked" ? " · held back from review" : ""}`,
+          text: `${itemRef(f.item)}: ${f.checked.check} ${f.checked.result === "fail" ? "failed" : "did not run"} on ${f.checked.commit} — ${f.checked.cause}${f.state === "blocked" ? " · held back from review" : ""}`,
           item: f.item,
         });
     for (const e of issueEnvs ?? [])
@@ -553,7 +533,7 @@ export class ControlRoom {
         alarms.push({
           level: "adv",
           code: "ORPHAN",
-          text: `#${f.item} claimed, no pull request, no run on it`,
+          text: `${itemRef(f.item)} claimed, no pull request, no run on it`,
           item: f.item,
         });
     for (const p of prs) {
@@ -612,7 +592,7 @@ export class ControlRoom {
       needs_info: needsInfo,
       failed: failedOurs,
       totals: {
-        handoff: total("handoff"),
+        handoff: handoff.length,
         queue_taken: handoff.length - queue.length,
         needs_info_others: infoAll.length - needsInfo.length,
         failed_others: failedAll.length - failedOurs.length,

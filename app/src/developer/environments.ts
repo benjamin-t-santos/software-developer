@@ -1,4 +1,4 @@
-// The issues' Environments, issue-<n>, against the agent's limit
+// The issues' Environments, issue-<key>, against the agent's limit
 // (docs/environments.md → At the limit). An issue that needs one and finds
 // every one held takes one back where it costs the least — one no open pull
 // request links, a draft's no run works on, an approved pull request's that
@@ -7,14 +7,14 @@
 // person to review or merge. Read here, never deleted here: the app detects,
 // the agent acts.
 import type { EnvironmentInfo } from "../factory/runtime.ts";
-import type { Kit } from "./kit.ts";
+import { itemRef, type Kit } from "./kit.ts";
 
 type Json = Record<string, unknown>;
 const obj = (v: unknown): Json => (v !== null && typeof v === "object" ? (v as Json) : {});
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 
-const MARKER = /<!-- environment: (issue-[0-9]+) -->/g;
+const MARKER = /<!-- environment: (issue-[a-z0-9][a-z0-9-]*) -->/g;
 
 /** An open pull request of yours, as much of it as says what its Environment is for. */
 export interface OpenPull {
@@ -38,7 +38,7 @@ export function holdersOf(envs: readonly EnvironmentInfo[], prs: readonly OpenPu
   const byEnv = new Map<string, OpenPull>();
   for (const p of prs) for (const m of p.body.matchAll(MARKER)) if (m[1]) byEnv.set(m[1], p);
   return envs
-    .filter((e) => /^issue-[0-9]+$/.test(e.name))
+    .filter((e) => /^issue-[a-z0-9][a-z0-9-]*$/.test(e.name))
     .map((e) => {
       const p = byEnv.get(e.name);
       // without label_ui_review, every pull request is reviewed in its Environment
@@ -48,7 +48,12 @@ export function holdersOf(envs: readonly EnvironmentInfo[], prs: readonly OpenPu
         approved: p.approved,
         ui: uiLabel === "" || p.labels.includes(uiLabel),
       };
-      return { name: e.name, item: e.name.slice("issue-".length), createdAt: e.createdAt ?? "", ...(pr ? { pr } : {}) };
+      return {
+        name: e.name,
+        item: e.name.slice("issue-".length).toUpperCase(),
+        createdAt: e.createdAt ?? "",
+        ...(pr ? { pr } : {}),
+      };
     });
 }
 
@@ -91,7 +96,7 @@ export function cheapest(
 export function asks(hs: readonly Holder[]): string[] {
   return hs.map((h) =>
     !h.pr
-      ? `${h.name}: a run is working on #${h.item}`
+      ? `${h.name}: a run is working on ${itemRef(h.item)}`
       : h.pr.approved
         ? `#${h.pr.number}: approved — merge it`
         : h.pr.draft
@@ -136,7 +141,7 @@ export async function room(
 ): Promise<Room> {
   const envs = await kit.deps.runtime.environments();
   if (envs === undefined) return { kind: "unread", why: "the platform did not list Environments" };
-  if (envs.some((e) => e.name === `issue-${item}`)) return { kind: "has" };
+  if (envs.some((e) => e.name === `issue-${item.toLowerCase()}`)) return { kind: "has" };
   // every Environment counts against the limit, an issue's or not
   if (envs.length < kit.environmentsMax) return { kind: "free", count: envs.length };
   const prs = await openPulls(kit);

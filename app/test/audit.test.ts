@@ -41,15 +41,15 @@ test("a busy week, counted", () =>
     s.write(
       "work/TICK.log",
       [
-        `${a(20000)} pr-opened session=old issue=1 pr=2 minutes=99`,
-        `${a(3000)} pr-opened session=a issue=3 pr=4 minutes=30`,
+        `${a(20000)} pr-opened session=old issue=ABC-1 pr=2 minutes=99`,
+        `${a(3000)} pr-opened session=a issue=ABC-3 pr=4 minutes=30`,
         `${a(2000)} nothing session=b issue=- pr=- minutes=1`,
-        `${a(1500)} abandoned session=c issue=5 pr=- minutes=40 reason="sandbox idle"`,
+        `${a(1500)} abandoned session=c issue=ABC-5 pr=- minutes=40 reason="sandbox idle"`,
         `${a(1000)} diagnostic busy_since=x holder=-`,
-        `${a(500)} pr-updated session=d issue=3 pr=4 minutes=12`,
-        `${a(400)} resumed session=d issue=3 slot=1 pr=4 minutes=0 cause=waiter`,
-        `${a(300)} resumed session=d issue=3 slot=1 pr=4 minutes=0 cause=operator`,
-        `${a(200)} resumed session=e issue=3 slot=2 pr=4 minutes=0 cause=fresh prev=d`,
+        `${a(500)} pr-updated session=d issue=ABC-3 pr=4 minutes=12`,
+        `${a(400)} resumed session=d issue=ABC-3 slot=1 pr=4 minutes=0 cause=waiter`,
+        `${a(300)} resumed session=d issue=ABC-3 slot=1 pr=4 minutes=0 cause=operator`,
+        `${a(200)} resumed session=e issue=ABC-3 slot=2 pr=4 minutes=0 cause=fresh prev=d`,
         "",
       ].join("\n"),
     );
@@ -62,17 +62,14 @@ test("a busy week, counted", () =>
       })
       .on(/^x/, null);
     s.github.prViews = [{ reviewDecision: "REVIEW_REQUIRED" }, { reviewDecision: "APPROVED" }];
-    s.github.graphqlData = graphqlOf(
-      [
-        { number: 4, title: "x", url: "u", reviewDecision: "REVIEW_REQUIRED", latestReviews: [], body: "Fixes #3" },
-        { number: 9, title: "y", url: "u", reviewDecision: "APPROVED", latestReviews: [], body: "Fixes #8" },
-      ],
-      [],
-      [
-        { number: 3, title: "Three", url: "u" },
-        { number: 5, title: "Five", url: "u" },
-      ],
-    );
+    s.github.graphqlData = graphqlOf([
+      { number: 4, title: "x", url: "u", reviewDecision: "REVIEW_REQUIRED", latestReviews: [], body: "Fixes ABC-3" },
+      { number: 9, title: "y", url: "u", reviewDecision: "APPROVED", latestReviews: [], body: "Fixes ABC-8" },
+    ]);
+    s.jira.tickets = [
+      { key: "ABC-3", title: "Three", labels: ["agent/in-progress"] },
+      { key: "ABC-5", title: "Five", labels: ["agent/in-progress"] },
+    ];
     const r = await s.run(audit, []);
     assert.match(r.out, /PASS \(live\)/, "runs the verifier first");
     assert.match(
@@ -90,7 +87,7 @@ test("a busy week, counted", () =>
     assert.match(r.out, /session=c/);
     assert.match(r.out, /warn runs\.diagnostic — 1/);
     assert.match(r.out, /warn prs\.waiting — older than a week, not approved: #4$/m);
-    assert.match(r.out, /warn issues\.orphaned — claimed, no pull request: #5/);
+    assert.match(r.out, /warn issues\.orphaned — claimed, no pull request: ABC-5/);
     assert.match(r.out, /ok {3}definition\.version/);
   }));
 
@@ -144,9 +141,9 @@ test("every required check that did not pass is red, a cause in two runs is one 
     s.write(
       "work/TICK.log",
       [
-        `${a(3000)} checked session=a issue=3 slot=1 pr=4 minutes=0 check=verify_exclusive result=skipped commit=abc cause="image build: UnknownIssuer"`,
-        `${a(2000)} checked session=b issue=5 slot=2 pr=6 minutes=0 check=verify_exclusive result=skipped commit=def cause="image build: UnknownIssuer"`,
-        `${a(1000)} checked session=c issue=7 slot=1 pr=8 minutes=0 check=verify_exclusive result=pass commit=fed`,
+        `${a(3000)} checked session=a issue=ABC-3 slot=1 pr=4 minutes=0 check=verify_exclusive result=skipped commit=abc cause="image build: UnknownIssuer"`,
+        `${a(2000)} checked session=b issue=ABC-5 slot=2 pr=6 minutes=0 check=verify_exclusive result=skipped commit=def cause="image build: UnknownIssuer"`,
+        `${a(1000)} checked session=c issue=ABC-7 slot=1 pr=8 minutes=0 check=verify_exclusive result=pass commit=fed`,
         "",
       ].join("\n"),
     );
@@ -173,9 +170,9 @@ test("every required check that did not pass is red, a cause in two runs is one 
       .on(/^repos\/acme\/widgets\/rules\/branches\//, [{ type: "pull_request" }])
       .on(/^repos\/acme\/widgets\/rulesets/, [{ name: "main-protection", enforcement: "disabled" }]);
     const r = await s.run(audit, []);
-    assert.match(r.out, /FAIL checks\.required — verify_exclusive did not run on #3: image build: UnknownIssuer/);
-    assert.match(r.out, /FAIL checks\.required — verify_exclusive did not run on #5/);
-    assert.doesNotMatch(r.out, /checks\.required — .*#7/, "a pass is not red");
+    assert.match(r.out, /FAIL checks\.required — verify_exclusive did not run on ABC-3: image build: UnknownIssuer/);
+    assert.match(r.out, /FAIL checks\.required — verify_exclusive did not run on ABC-5/);
+    assert.doesNotMatch(r.out, /checks\.required — .*ABC-7/, "a pass is not red");
     assert.match(r.out, /FAIL checks\.repeated — verify_exclusive: image build: UnknownIssuer — in 2 runs this week/);
     assert.match(
       r.out,
